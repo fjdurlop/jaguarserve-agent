@@ -27,6 +27,7 @@ from agent.loop import Deps, Event, chat_turn, confirm_booking
 from agent.search import WebSearch
 from agent.session import MemorySessions, RedisSessions, Session, SessionStore, get_or_create
 from api.ratelimit import RateLimiter, RedisRateLimiter
+from api.system import SystemStats
 
 log = logging.getLogger("api")
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -122,6 +123,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     else:
         app.state.sessions = MemorySessions(s.session_ttl_minutes, lock_ttl)
         app.state.limits = RateLimiter()
+    app.state.system = SystemStats(s.prometheus_url) if s.prometheus_url else None
     if s.cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -275,6 +277,17 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
             "web_search": app.state.deps.web.enabled,
         }
 
+    @app.get("/v1/system")
+    async def system(authorization: str | None = Header(default=None)):
+        """Cluster snapshot for the System panel. Internal role only: infrastructure is not public."""
+        if role_of(authorization) != "internal":
+            raise HTTPException(403, "internal role only")
+        if app.state.system is None:
+            raise HTTPException(404, "system stats disabled (PROMETHEUS_URL unset)")
+        snap = dict(await app.state.system.snapshot())
+        snap["llm_ready"] = await app.state.deps.llm.ready()
+        return snap
+
     @app.get("/healthz")
     async def healthz():
         return {"ok": True}
@@ -298,4 +311,5 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # System panel polls Prometheus every 5 s
 app = create_app()
