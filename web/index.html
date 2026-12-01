@@ -41,6 +41,20 @@
   form.send textarea { flex: 1; resize: none; min-height: 44px; max-height: 140px; padding: 10px; border-radius: 8px;
                        border: 1px solid var(--line); background: var(--panel); }
   .fine { font-size: 12px; color: var(--muted); }
+  /* System panel (internal role only) */
+  #sys { border-bottom: 1px solid var(--line); padding: 10px 0; font-size: 13px; }
+  #sys[hidden] { display: none; }
+  .sys-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .badge { font-weight: 600; border-radius: 999px; padding: 1px 10px; border: 1px solid var(--line); }
+  .badge.ready { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .badge.starting { background: var(--warn-bg); color: var(--warn); }
+  .sys-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; margin-top: 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .card b { font-weight: 600; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 2px 0 6px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .pods { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .pods td { padding: 1px 4px 1px 0; } .pods td + td { text-align: right; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -50,10 +64,12 @@
     <div class="meta">
       <span id="role">public</span>
       <input class="token" id="token" type="password" placeholder="internal token (optional)" autocomplete="off">
+      <button type="button" id="sysBtn" hidden aria-expanded="false" aria-controls="sys">System</button>
       <button type="button" id="handoff">Talk to staff</button>
       <button type="button" id="reset">New chat</button>
     </div>
   </header>
+  <section id="sys" hidden aria-label="System resources"></section>
   <main id="log" aria-live="polite">
     <div class="msg">Hello! Ask about equipment, availability, prices or book a demo. · ¡Hola! Pregunta por equipos,
 disponibilidad, precios o agenda una demostración.
@@ -154,6 +170,55 @@ function confirmBox(d) {
   no.onclick = () => finish(false);
   actions.append(ok, no);
 }
+
+// --- System panel: internal role only; the API caches one Prometheus round trip for all viewers ---
+let sysTimer = null, tokenTimer = null;
+const gib = (b) => b == null ? "?" : (b / 2 ** 30).toFixed(1);
+const pct = (a, b) => (a == null || !b) ? 0 : Math.min(100, Math.round((a / b) * 100));
+const fmt = (v, d = 0) => v == null ? "–" : Number(v).toFixed(d);
+function bar(p) { const b = el("div", "bar"); const i = el("i"); i.style.width = p + "%"; b.appendChild(i); return b; }
+async function fetchSys() { const r = await fetch("/v1/system", { headers: headers() }); return r.ok ? r.json() : null; }
+function renderSys(d) {
+  const box = $("sys"); box.replaceChildren();
+  if (!d || !d.available) { box.appendChild(el("div", "fine", "System stats unavailable (Prometheus not reachable).")); return; }
+  const L = d.llm, gpuNode = d.nodes.find((n) => n.role === "gpu");
+  const state = d.llm_ready ? ["ready", "GPU ready"] : (gpuNode || L.waiting_turns > 0 || L.pods > 0) ? ["starting", "GPU starting"] : ["", "GPU asleep (scaled to zero)"];
+  const head = box.appendChild(el("div", "sys-head"));
+  head.appendChild(el("span", "badge " + state[0], state[1]));
+  [["waiting chats", fmt(L.waiting_turns)], ["vLLM running", fmt(L.running)], ["queued", fmt(L.queued)],
+   ["KV cache", L.kv_cache == null ? "–" : Math.round(L.kv_cache * 100) + "%"], ["tokens/s out", fmt(L.gen_tps, 1)],
+   ["in", fmt(L.prompt_tps, 0)]].forEach(([k, v]) => head.appendChild(el("span", "fine", `${k}: ${v}`)));
+  const grid = box.appendChild(el("div", "sys-grid"));
+  d.nodes.forEach((n) => {
+    const c = grid.appendChild(el("div", "card"));
+    c.appendChild(el("b", null, `${n.type} · ${n.capacity}`));
+    c.appendChild(el("div", "fine", `${n.role}${n.gpu ? " · GPU " + n.gpu.toUpperCase() : ""}`));
+    c.appendChild(el("div", "fine", `CPU ${fmt(n.cpu_used, 2)} / ${fmt(n.cpu_total)} cores`)); c.appendChild(bar(pct(n.cpu_used, n.cpu_total)));
+    c.appendChild(el("div", "fine", `Memory ${gib(n.mem_used)} / ${gib(n.mem_total)} GiB`)); c.appendChild(bar(pct(n.mem_used, n.mem_total)));
+  });
+  const pc = grid.appendChild(el("div", "card")); pc.appendChild(el("b", null, "Pods"));
+  const t = pc.appendChild(el("table", "pods"));
+  d.pods.forEach((p) => { const tr = t.insertRow(); tr.insertCell().textContent = p.name.replace(/-[a-z0-9]{8,10}-[a-z0-9]{5}$/, "");
+    tr.insertCell().textContent = `${Math.round((p.cpu || 0) * 1000)}m`; tr.insertCell().textContent = `${Math.round((p.mem || 0) / 2 ** 20)} Mi`; });
+  box.appendChild(el("div", "fine", `Updated ${new Date(d.at * 1000).toLocaleTimeString()} · GPU utilisation not collected (needs DCGM exporter)`));
+}
+async function pollSys() {
+  if (document.hidden) return;
+  try { renderSys(await fetchSys()); } catch (_) {}
+}
+function toggleSys(open) {
+  $("sys").hidden = !open; $("sysBtn").setAttribute("aria-expanded", String(open));
+  clearInterval(sysTimer); sysTimer = null;
+  if (open) { pollSys(); sysTimer = setInterval(pollSys, 5000); }
+}
+async function checkRole() {  // show the System button only when the token is a valid internal one
+  let ok = false;
+  if ($("token").value.trim()) { try { ok = (await fetch("/v1/system", { headers: headers() })).ok; } catch (_) {} }
+  $("sysBtn").hidden = !ok; if (!ok) toggleSys(false);
+}
+$("sysBtn").onclick = () => toggleSys($("sys").hidden);
+$("token").addEventListener("input", () => { clearTimeout(tokenTimer); tokenTimer = setTimeout(checkRole, 400); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("sys").hidden) pollSys(); });
 
 $("form").onsubmit = (e) => { e.preventDefault(); const m = $("input").value.trim(); if (!m) return; $("input").value = ""; send({ message: m }, m); };
 $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } });
