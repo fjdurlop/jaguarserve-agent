@@ -41,3 +41,6 @@ backend.hcl
 # kube / lab session files
 .kubeconfig*
 deploy/.session*
+
+# local agent instructions
+CLAUDE.local.md
