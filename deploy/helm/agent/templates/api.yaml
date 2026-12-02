@@ -44,6 +44,8 @@ spec:
               value: {{ .Values.vllm.model | quote }}
             - name: LLM_API_KEY
               valueFrom: {secretKeyRef: {name: {{ .Values.secretName }}, key: LLM_API_KEY}}
+            - name: PROMETHEUS_URL     # System panel in the chat page (internal role)
+              value: {{ .Values.vllm.scaling.prometheusUrl | quote }}
             - name: INTERNAL_TOKENS
               valueFrom: {secretKeyRef: {name: {{ .Values.secretName }}, key: INTERNAL_TOKENS, optional: true}}
             {{- range $k, $v := .Values.api.env }}

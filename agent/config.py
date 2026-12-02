@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     rate_chat_per_min_ip: int = 30
     rate_chat_per_min_session: int = 15
     rate_book_per_hour_session: int = 3
+    prometheus_url: str = ""  # enables GET /v1/system (internal role): the chat page's System panel
 
     test_database_url: str = Field(default="", description="Only used by the pg test suite")
 
