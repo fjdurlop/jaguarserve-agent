@@ -52,6 +52,30 @@ Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker for the Post
 
 Internal role: set `INTERNAL_TOKENS` and paste a token in the page header. Internal users see internal-only products and prices.
 
+## Draft products from supplier sheets
+
+`python -m extract` reads messy supplier sheets (`.txt`, `.md`, `.html`, `.pdf`; Spanish or English) and
+writes draft product files in the format `python -m ingest` reads. The model drafts, a person approves:
+
+```bash
+uv run python -m extract sheets/ --out drafts/                      # nothing is ingested
+uv run python -m extract drafts/needs_review.jsonl --out drafts2/   # after filling the gaps by hand
+uv run python -m ingest drafts/                                     # after reviewing the drafts
+```
+
+- Drafts are always `internal`, and never carry a price or stock.
+- A product with a missing SKU, or a SKU already in `CATALOG_PATH`, goes to `needs_review.jsonl`. With
+  `STORE=pg` the database itself is not checked, so compare SKUs before ingesting.
+- It uses the chat model with a few-shot prompt. `EXTRACT_MODEL` selects another served model, such as a
+  LoRA adapter; an unknown name is an error, never a silent fallback.
+
+To score a model on 100 synthetic sheets (two of the ten layouts appear only in the test set):
+
+```bash
+uv run python -m factory.lora.catalog_data                 # writes data/lora/catalog (gitignored)
+uv run python -m eval.run_extract --prompt fewshot         # against the running vLLM
+```
+
 ## Deploy on AWS (EKS, scale to zero)
 
 The GPU scales to zero: no vLLM pod and no GPU node while nobody chats. A waiting chat wakes it.
@@ -114,6 +138,27 @@ feature-x ──PR──▶ develop ──release PR──▶ main
                      └──── hotfix merge ◀───┘
 ```
 
+## Pull requests
+
+GitHub fills the description from [`.github/pull_request_template.md`](.github/pull_request_template.md).
+Every PR shows its result with **screenshots**: the web page, API or CLI output, or a chart. If there is
+nothing to see, the PR says why.
+
+1. Take them with [`scripts/pr_shot.py`](scripts/pr_shot.py) (needs Chrome, Chromium or Edge on
+   `PATH`, or its full path in `BROWSER_BIN`):
+
+   ```bash
+   scripts/pr_shot.py docs/screenshots/<branch>/tests.png --cmd "uv run pytest -q"
+   scripts/pr_shot.py docs/screenshots/<branch>/chat.png --url http://localhost:8080
+   ```
+
+2. Open each image and check it: demo data only, no tokens, hostnames, account IDs or local paths.
+3. Commit them in `docs/screenshots/<branch>/`, under about 300 KB each.
+4. Link them by commit, so they still work after the branch is deleted:
+   `![Tests](https://raw.githubusercontent.com/<owner>/<repo>/<commit>/docs/screenshots/<branch>/tests.png)`
+
+Say in the PR when a screenshot uses a fake model or sample data.
+
 ## Layout
 
 | Path | What |
@@ -121,13 +166,16 @@ feature-x ──PR──▶ develop ──release PR──▶ main
 | `agent/` | loop, tools, LLM client, guardrails, sessions, catalog stores, mock calendar, web search |
 | `api/` | FastAPI app, rate limits |
 | `ingest/` | catalog ingestion CLI (`python -m ingest <dir>`) |
+| `extract/` | supplier sheet to draft product CLI (`python -m extract <dir> --out <dir>`) |
+| `factory/lora/` | synthetic data for LoRA adapters |
 | `web/index.html` | chat page (served at `/`) |
 | `serve/` | vLLM launch script and model profiles A and B |
 | `deploy/terraform/` | `bootstrap` (kept) and `cluster` (per session) stacks: VPC, EKS, Karpenter, add-ons |
 | `deploy/helm/` | `agent` (API, vLLM + KEDA, Redis, Postgres, ingest) and `platform` (GPU NodePool, gp3) |
 | `deploy/lab.sh` | lab lifecycle: bootstrap, up, chat, down, leftovers |
 | `deploy/KNOWN_ISSUES.md` | problems found in lab sessions, workarounds, fix status |
-| `eval/` | tool-calling probe, red-team set and runner |
+| `eval/` | tool-calling probe, red-team set and runner, extraction score |
+| `docs/screenshots/` | images used in pull requests, one folder per branch |
 | `db/schema.sql` | Postgres schema (applied at startup) |
 | `data/demo_catalog/` | fictional catalog; regenerate with `scripts/make_demo_catalog.py` |
 

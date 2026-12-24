@@ -14,6 +14,9 @@ plans/
 # private data (real catalog, chats, private eval)
 data/private/
 
+# generated training data (python -m factory.lora.catalog_data)
+data/lora/
+
 # python
 .venv/
 __pycache__/
