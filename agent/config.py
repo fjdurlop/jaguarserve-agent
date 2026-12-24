@@ -1,6 +1,7 @@
 """Settings from environment variables. Every variable is listed in `.env.example`."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,6 +22,12 @@ class Settings(BaseSettings):
     llm_fallback_base_url: str = ""
     llm_fallback_model: str = ""
     llm_fallback_api_key: str = ""
+
+    # Supplier sheet extraction (python -m extract); uses llm_base_url and llm_api_key
+    extract_model: str = ""  # adapter name; empty = llm_model
+    extract_prompt: Literal["short", "fewshot"] = "fewshot"  # short is for a model trained on the task
+    extract_timeout: float = 60.0
+    extract_concurrency: int = 4
 
     # Web search
     search_provider: str = "fake"  # fake | searxng | brave | off
