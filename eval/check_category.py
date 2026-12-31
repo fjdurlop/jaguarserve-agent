@@ -1,9 +1,9 @@
-"""Why does the adapter never leave the category empty? Asks for products that fit no category.
+"""Does the model say "other" for products that fit no category? The first adapter never did.
 
 uv run python -m eval.check_category --model catalog
 
 Each sheet is asked twice: with the JSON schema forced by the server, and free. Read it like this
-- wrong only with the schema: the server blocks `null`, so fix the schema or the server.
+- wrong only with the schema: the server blocks the word, so fix the schema or the server.
 - wrong in both, also on training sheets: the model did not learn it, so fix the data or the training.
 - right on training sheets, wrong on new ones: it learned the products by heart, so add more kinds.
 Run it on the compressed and on the full model: right only on the full one means that compression did it.
@@ -20,19 +20,20 @@ from openai import AsyncOpenAI
 
 from agent.config import get_settings
 from extract.prompts import STYLES, build_messages
-from extract.schema import response_format
+from extract.schema import OTHER, response_format
 
 SETS = {
     "training sheets": "data/lora/catalog/train_mixed.jsonl",
     "test sheets": "data/lora/catalog/test.jsonl",
     "AI-written": "eval/hard_sheets.jsonl",
+    "AI-written 2": "eval/hard_sheets_2.jsonl",
 }
 MAX_ROWS = 20
 
 
 def read_category(text: str) -> str:
     try:
-        return str(json.loads(text)["category"])  # "None" is the right answer here
+        return str(json.loads(text)["category"])
     except (ValueError, KeyError, TypeError):
         return "not JSON"
 
@@ -59,12 +60,12 @@ async def run(client: AsyncOpenAI, model: str, prompt: str, sets: dict[str, str]
     print(f"model={model} prompt={prompt}: products that fit no category")
     for name, path in sets.items():
         rows = [json.loads(ln) for ln in Path(path).read_text(encoding="utf-8").splitlines()]
-        rows = [r for r in rows if r["expected"]["category"] is None][:MAX_ROWS]
+        rows = [r for r in rows if r["expected"]["category"] == OTHER][:MAX_ROWS]
         for schema in (True, False):
             got = Counter(await asyncio.gather(*(one(r["sheet"], schema) for r in rows)))
-            wrong = ", ".join(f"{k} {n}" for k, n in got.most_common() if k != "None")
+            wrong = ", ".join(f"{k} {n}" for k, n in got.most_common() if k != OTHER)
             label = "forced JSON" if schema else "free"
-            line = f"  {name:<16}{label:<12} empty {got['None']} of {len(rows)}"
+            line = f"  {name:<16}{label:<12} right {got[OTHER]} of {len(rows)}"
             print(line + (f"  wrong: {wrong}" if wrong else ""))
 
 

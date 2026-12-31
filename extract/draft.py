@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from extract.client import Result
-from extract.schema import ProductSheet
+from extract.schema import OTHER, ProductSheet
 
 COLUMNS = [
     "sku",
@@ -96,7 +96,7 @@ def problems(p: ProductSheet, taken: set[str]) -> list[str]:
         out.append("missing name")
     elif _MONEY.search(p.name or ""):
         out.append("price in the name")
-    if not p.category:
+    if p.category == OTHER:
         out.append("missing category")
     if any(_line(v)[:1] in ("=", "+", "@") for v in (p.name, p.manufacturer, p.summary)):
         out.append("text starts like a spreadsheet formula")

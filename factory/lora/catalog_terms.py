@@ -1,11 +1,14 @@
 """Vocabulary for the synthetic supplier sheets. All brands and products are fictional.
 
 num(english, spanish, unit, low, high, step, other labels...)
+span(english, spanish, unit, lowest, highest, other labels...)
 opt(english, spanish, [(english value, spanish value), ...], other labels...)
 Other labels starting with "es:" are used in Spanish sheets, the rest in English ones.
 """
 
 from dataclasses import dataclass
+
+from extract.schema import OTHER
 
 
 @dataclass(frozen=True)
@@ -19,6 +22,7 @@ class SpecKind:
     high: float = 0
     step: float = 1
     options: tuple[tuple[str, str], ...] = ()
+    span: bool = False  # "10 to 40", not one number
 
 
 def _labels(en: str, es: str, other: tuple[str, ...]) -> dict:
@@ -34,6 +38,10 @@ def num(en: str, es: str, unit: str, low: float, high: float, step: float, *othe
 
 def opt(en: str, es: str, options: list[tuple[str, str]], *other: str) -> SpecKind:
     return SpecKind(en, es, options=tuple(options), **_labels(en, es, other))
+
+
+def span(en: str, es: str, unit: str, low: float, high: float, *other: str) -> SpecKind:
+    return SpecKind(en, es, unit=unit, low=low, high=high, span=True, **_labels(en, es, other))
 
 
 # How each unit is written in sheets. The first one is the expected answer.
@@ -52,6 +60,8 @@ UNIT_EN = {
     "J": ("J", "joules"),
     "L/min": ("L/min", "LPM"),
     "mL/h": ("mL/h", "ml/hr"),
+    "years": ("years", "yrs"),
+    "degrees": ("degrees", "deg", "°"),
 }
 UNIT_ES = UNIT_EN | {
     "h": ("h", "hrs", "horas"),
@@ -63,6 +73,8 @@ UNIT_ES = UNIT_EN | {
     "in": ("in", "pulg", '"'),
     "L": ("L", "lt", "litros"),
     "J": ("J", "julios"),
+    "years": ("años",),
+    "degrees": ("grados", "°"),
 }
 
 BATTERY = num("Battery", "Batería", "h", 1, 12, 0.5, "Batt.", "Battery life", "es:Bat.", "es:Autonomía")
@@ -88,7 +100,7 @@ WIFI = opt(
 
 @dataclass(frozen=True)
 class Kind:
-    category: str | None
+    category: str
     nouns_en: tuple[str, ...]
     nouns_es: tuple[str, ...]
     summaries: tuple[tuple[str, str], ...]
@@ -445,22 +457,186 @@ KINDS: tuple[Kind, ...] = (
             num("Particle size", "Tamaño de partícula", "um", 1.5, 5, 0.5, "MMAD", "es:Partícula"),
         ),
     ),
-    # Real sheets also bring products the catalog has no category for.
-    Kind(
-        None,
-        ("infant scale", "baby scale"),
-        ("báscula para bebés", "báscula pediátrica"),
-        (("Digital scale for newborns.", "Báscula digital para recién nacidos."),),
-        (WEIGHT, WARRANTY, DISPLAY, LOAD),
+)
+
+# Real sheets also bring products the catalog has no category for: "other".
+# Those of the test are never trained on.
+_BOX = (WEIGHT, POWER, WARRANTY, NOISE)
+_SMALL = (LIGHT, BATTERY, WARRANTY, DISPLAY)
+
+
+def _other(en: str, es: str, specs: tuple[SpecKind, ...]) -> Kind:
+    return Kind(OTHER, tuple(en.split(", ")), tuple(es.split(", ")), (), specs)
+
+
+OTHERS: dict[str, tuple[Kind, ...]] = {
+    "train": (
+        _other(
+            "infant scale, baby scale",
+            "báscula para bebés, báscula pediátrica",
+            (WEIGHT, WARRANTY, DISPLAY, LOAD),
+        ),
+        _other("video laryngoscope, laryngoscope", "videolaringoscopio, laringoscopio", (*_SMALL, STORAGE)),
+        _other("blood pressure monitor, BP cuff", "baumanómetro, tensiómetro", _SMALL),
+        _other("infrared thermometer, ear thermometer", "termómetro infrarrojo, termómetro de oído", _SMALL),
+        _other("glucose meter, glucometer", "glucómetro, medidor de glucosa", _SMALL),
+        _other("bladder scanner", "escáner de vejiga", (WEIGHT, BATTERY, DISPLAY, STORAGE)),
+        _other("colposcope", "colposcopio", (HEAVY, POWER, WARRANTY)),
+        _other("slit lamp", "lámpara de hendidura", _BOX),
+        _other("retinal camera, fundus camera", "cámara de retina, cámara de fondo de ojo", (*_BOX, STORAGE)),
+        _other("TENS unit, muscle stimulator", "electroestimulador, equipo TENS", _SMALL),
+        _other("compression pump for legs", "bomba de compresión para piernas", _BOX),
+        _other("water bath", "baño maría, baño de agua", _BOX),
+        _other("ultrasonic cleaner", "limpiador ultrasónico, lavadora ultrasónica", _BOX),
+        _other("fume hood", "campana de extracción", (HEAVY, POWER, NOISE, WARRANTY)),
+        _other("medical cart, supply trolley", "carro médico, carro de insumos", (HEAVY, LOAD, WARRANTY)),
+        _other("crutches", "muletas", (LOAD, LIGHT, WARRANTY)),
+        _other("air purifier", "purificador de aire", _BOX),
+        _other("pill counter, tablet counter", "contador de pastillas, contadora de tabletas", _BOX),
+        _other("lab shaker, orbital shaker", "agitador orbital, agitador de laboratorio", _BOX),
+        _other("vein finder", "localizador de venas", _SMALL),
+        _other("cryotherapy unit", "equipo de crioterapia", _BOX),
+        _other("medical laser", "láser médico", _BOX),
+        _other("label printer for samples", "impresora de etiquetas para muestras", _BOX),
+        _other("privacy screen, folding screen", "biombo, biombo clínico", (WEIGHT, WARRANTY)),
     ),
-    Kind(
-        None,
-        ("video laryngoscope", "laryngoscope"),
-        ("videolaringoscopio", "laringoscopio"),
-        (("Laryngoscope with recording.", "Laringoscopio con grabación."),),
-        (BATTERY, LIGHT, DISPLAY, STORAGE, WARRANTY),
+    "test": (
+        _other("stethoscope", "estetoscopio", (LIGHT, WARRANTY)),
+        _other("breast pump", "extractor de leche", _SMALL),
+        _other("height rod, stadiometer", "estadímetro, tallímetro", (WEIGHT, WARRANTY)),
+        _other("lab freezer", "congelador de laboratorio", (HEAVY, POWER, NOISE, WARRANTY)),
+        _other("biosafety cabinet", "cabina de bioseguridad", (HEAVY, POWER, NOISE)),
+        _other("traction device", "equipo de tracción", (WEIGHT, LOAD, WARRANTY)),
+    ),
+}
+
+# Specs that any product can have, so the names are read from the sheet and not learned by heart.
+_YES_NO = [("yes", "sí"), ("no", "no")]
+EXTRAS = (
+    num("Height", "Altura", "cm", 10, 200, 1, "Overall height", "es:Alto"),
+    num("Depth", "Profundidad", "cm", 10, 120, 1, "Overall depth", "es:Fondo"),
+    num("Diameter", "Diámetro", "mm", 5, 400, 5, "Diam."),
+    num("Voltage", "Voltaje", "V", 12, 240, 2, "Supply voltage", "es:Tensión"),
+    num("Current", "Corriente", "A", 0.5, 16, 0.5, "Rated current", "es:Corriente nominal"),
+    num("Warm-up time", "Tiempo de calentamiento", "min", 1, 30, 1, "Warm-up", "es:Precalentamiento"),
+    num("Response time", "Tiempo de respuesta", "s", 1, 20, 1, "es:Respuesta"),
+    num("Water consumption", "Consumo de agua", "L", 1, 60, 1, "Water use", "es:Gasto de agua"),
+    num("Tank volume", "Volumen del tanque", "L", 1, 40, 1, "Tank", "es:Tanque"),
+    num("Service life", "Vida útil", "years", 3, 12, 1, "Expected life", "es:Duración"),
+    num("Warranty", "Garantía", "years", 2, 6, 1, "Guarantee"),
+    num("User profiles", "Perfiles de usuario", "", 2, 99, 1, "Profiles", "es:Usuarios"),
+    num("Speed levels", "Niveles de velocidad", "", 2, 12, 1, "Speeds", "es:Velocidades"),
+    num("USB ports", "Puertos USB", "", 1, 6, 1, "USB sockets", "es:Entradas USB"),
+    num("Presets", "Programas", "", 3, 40, 1, "Programs", "es:Programas guardados"),
+    span(
+        "Operating temperature", "Temperatura de operación", "°C", 0, 60, "Operating temp.", "es:Temp. de uso"
+    ),
+    span("Operating humidity", "Humedad de operación", "%", 10, 95, "es:Humedad de uso"),
+    span("Pressure range", "Rango de presión", "mmHg", 0, 300, "Pressure", "es:Presión"),
+    span("Pulse range", "Rango de pulso", "bpm", 20, 300, "Pulse", "es:Pulso"),
+    span("Tilt angle", "Ángulo de inclinación", "degrees", 0, 90, "Tilt", "es:Inclinación"),
+    span("Frequency", "Frecuencia", "Hz", 1, 900, "Freq.", "es:Frec."),
+    opt(
+        "Color",
+        "Color",
+        [("green", "verde"), ("beige", "beige"), ("black", "negro"), ("red", "rojo")],
+        "Finish",
+    ),
+    opt(
+        "Housing",
+        "Carcasa",
+        [("plastic", "plástico"), ("stainless steel", "acero inoxidable")],
+        "Body",
+        "es:Cuerpo",
+    ),
+    opt(
+        "Ingress protection",
+        "Grado de protección",
+        [(x, x) for x in ("IP21", "IP44", "IP54", "IPX4")],
+        "IP",
+        "es:IP",
+    ),
+    opt("Touch panel", "Panel táctil", _YES_NO, "Touch controls", "es:Controles táctiles"),
+    opt("Remote control", "Control remoto", _YES_NO, "Remote", "es:Mando a distancia"),
+    opt("Foot switch", "Pedal", _YES_NO, "Foot pedal", "es:Interruptor de pie"),
+    opt(
+        "Travel bag",
+        "Bolsa de viaje",
+        [("included", "incluida"), ("optional", "opcional")],
+        "Bag",
+        "es:Bolsa",
+    ),
+    opt(
+        "Wall bracket", "Soporte de pared", [("included", "incluido"), ("optional", "opcional")], "es:Soporte"
+    ),
+    opt(
+        "Languages",
+        "Idiomas",
+        [("English, Spanish", "inglés, español"), ("6", "6")],
+        "Menu languages",
+        "es:Menú",
     ),
 )
+
+# Sentences made of two parts. The parts of the test are never trained on.
+SENTENCES = {
+    "place": (
+        ("Designed for {}.", "Diseñado para {}."),
+        ("Suitable for {}.", "Adecuado para {}."),
+        ("A good choice for {}.", "Una buena opción para {}."),
+        ("Often used in {}.", "Se usa con frecuencia en {}."),
+    ),
+    "feature": (
+        ("Comes with {}.", "Viene con {}."),
+        ("It has {}.", "Tiene {}."),
+        ("Saves time thanks to {}.", "Ahorra tiempo gracias a {}."),
+        ("The new version adds {}.", "La nueva versión agrega {}."),
+    ),
+}
+PARTS = {
+    "train": {
+        "place": (
+            ("rural clinics", "clínicas rurales"),
+            ("small hospitals", "hospitales pequeños"),
+            ("mobile teams", "equipos móviles"),
+            ("nursing homes", "residencias de ancianos"),
+            ("sports medicine", "medicina deportiva"),
+            ("schools and offices", "escuelas y oficinas"),
+            ("busy waiting rooms", "salas de espera con mucha gente"),
+            ("pharmacies", "farmacias"),
+            ("teaching hospitals", "hospitales universitarios"),
+            ("night shifts", "turnos de noche"),
+            ("private practices", "consultorios privados"),
+            ("field hospitals", "hospitales de campaña"),
+        ),
+        "feature": (
+            ("a quiet motor", "un motor silencioso"),
+            ("large buttons", "botones grandes"),
+            ("a clear menu", "un menú claro"),
+            ("rounded edges", "bordes redondeados"),
+            ("automatic reports", "informes automáticos"),
+            ("a washable cover", "una funda lavable"),
+            ("a safety lock", "un seguro"),
+            ("an extra battery", "una batería adicional"),
+            ("a low energy mode", "un modo de bajo consumo"),
+            ("quick start guides", "guías de inicio rápido"),
+            ("a stable base", "una base estable"),
+            ("visual warnings", "avisos visuales"),
+        ),
+    },
+    "test": {
+        "place": (
+            ("dental offices", "consultorios dentales"),
+            ("research centers", "centros de investigación"),
+            ("home visits", "visitas a domicilio"),
+        ),
+        "feature": (
+            ("a soft handle", "un mango suave"),
+            ("wireless updates", "actualizaciones inalámbricas"),
+            ("two power modes", "dos modos de energía"),
+        ),
+    },
+}
 
 # Name parts are split between train and test, so test names are never seen in training.
 BRANDS = {

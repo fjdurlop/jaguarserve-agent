@@ -2,7 +2,9 @@
 
 from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+OTHER = "other"  # fits none of them. A word, because a small model does not learn to leave this field empty.
 
 # Same names the catalog uses (ingest lowercases them).
 Category = Literal[
@@ -26,8 +28,9 @@ Category = Literal[
     "ultrasound",
     "ventilator",
     "x-ray",
+    "other",
 ]
-CATEGORIES: tuple[str, ...] = get_args(Category)
+CATEGORIES: tuple[str, ...] = tuple(c for c in get_args(Category) if c != OTHER)
 
 
 class Spec(BaseModel):
@@ -45,9 +48,14 @@ class ProductSheet(BaseModel):
     sku: str | None
     name: str | None
     manufacturer: str | None
-    category: Category | None
+    category: Category
     summary: str | None
     specs: list[Spec]
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def empty_is_other(cls, value):  # a person may leave it empty in a review file
+        return OTHER if value is None else value
 
 
 def response_format() -> dict:

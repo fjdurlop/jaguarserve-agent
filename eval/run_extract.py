@@ -18,6 +18,7 @@ from pathlib import Path
 from agent.config import get_settings
 from extract.client import Extractor, Result, ServerError, extract_many
 from extract.prompts import STYLES
+from extract.schema import OTHER
 from extract.score import Score, score_one
 from factory.lora.catalog_data import UNSEEN_LAYOUTS
 
@@ -29,7 +30,7 @@ def summarize(rows: list[dict], results: list[Result]) -> dict[str, dict]:
         "unseen layouts": Score(),
         "en": Score(),
         "es": Score(),
-        "no category": Score(),  # products that fit none: the answer must stay empty
+        "no category": Score(),  # products that fit none: the answer must be "other"
         "light scan": Score(),
         "medium scan": Score(),
         "heavy scan": Score(),
@@ -39,7 +40,7 @@ def summarize(rows: list[dict], results: list[Result]) -> dict[str, dict]:
         s = score_one(res.product, row["expected"], row["accept"])
         layout = "unseen layouts" if row["layout"] in UNSEEN_LAYOUTS else "seen layouts"
         names = ["all", row["lang"]] + [layout] * (row["layout"] != "ai")
-        names += ["no category"] * (row["expected"]["category"] is None)
+        names += ["no category"] * (row["expected"]["category"] == OTHER)
         if "scan" in row:
             names += [f"{row['scan']} scan"] + ["clear enough"] * (not row["doubt"])
         for name in names:
