@@ -18,7 +18,6 @@ from extract.prompts import EXAMPLES, RULES, build_messages
 from extract.schema import CATEGORIES, ProductSheet, response_format
 from factory.lora.catalog_data import build
 from ingest import load_catalog
-from ingest.parsers import Doc
 
 DEMO = Path("data/demo_catalog")
 
@@ -294,35 +293,15 @@ def test_default_model_is_the_chat_model():
 
 
 def test_cli_files_it_cannot_read_go_to_review(tmp_path, sheets, monkeypatch, capsys):
-    pypdf = pytest.importorskip("pypdf")
-    scan = pypdf.PdfWriter()
-    scan.add_blank_page(200, 200)
-    scan.write(sheets / "scan.pdf")
-    (sheets / "photo.png").write_bytes(b"x")
+    (sheets / "prices.xlsx").write_bytes(b"x")
+    (sheets / "photo.png").write_bytes(b"x")  # not really an image
     (sheets / ".DS_Store").write_bytes(b"x")
     sent = []
     use_model(monkeypatch, lambda i: sent.append(i) or Result(i, product=product()))
     assert cli.main([str(sheets), "--out", str(tmp_path / "a")]) == 1
     out = capsys.readouterr().out
     assert sent == ["ok.txt"] and "drafted=1 needs_review=2" in out
-    assert "scan.pdf: no text in the PDF" in out and "photo.png: file type .png" in out
-
-
-@pytest.mark.parametrize(
-    ("pages", "error"),
-    [
-        (["Altoscan 1 portable ultrasound", "Battery 2.5 h, weight 4.8 kg"], None),
-        (["Altoscan 1 portable ultrasound", "", "Page 3"], "no text on page 2, 3 of 3"),
-        (["", ""], "no text in the PDF"),
-    ],
-)
-def test_every_pdf_page_needs_text(tmp_path, monkeypatch, pages, error):
-    text = "\n\n".join(f"## Page {i}\n\n{t}" for i, t in enumerate(pages, 1))  # as parse_doc writes it
-    monkeypatch.setattr(cli, "parse_doc", lambda f, root: Doc(f.name, "t", text, "internal"))
-    (tmp_path / "a.pdf").write_bytes(b"x")
-    sheets, failed = cli.read_sheets(tmp_path)
-    assert (len(sheets), len(failed)) == ((1, 0) if error is None else (0, 1))
-    assert error is None or error in failed[0].error
+    assert "prices.xlsx: file type .xlsx" in out and "review  photo.png: " in out
 
 
 def test_cli_checks_a_review_file_against_the_first_drafts(tmp_path, sheets, monkeypatch, capsys):

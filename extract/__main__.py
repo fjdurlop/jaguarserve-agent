@@ -1,4 +1,4 @@
-"""Draft products from supplier sheets (.txt, .md, .html, .pdf).
+"""Draft products from supplier sheets (.txt, .md, .html, .pdf, and scans with OCR).
 
 uv run python -m extract sheets/ --out drafts/                      # model drafts, nothing is ingested
 uv run python -m extract drafts/needs_review.jsonl --out drafts2/   # after a person filled the gaps
@@ -18,6 +18,7 @@ from agent.config import get_settings
 from agent.embeddings import get_embedder
 from extract.client import Extractor, Result, ServerError, extract_many
 from extract.draft import REVIEW_FILE, SOURCES_FILE, drafted_before, read_reviewed, write_drafts
+from extract.ocr import IMAGE_SUFFIXES, OcrError, Page, doubt, join, read_pdf_pages, read_picture
 from extract.prompts import STYLES
 from ingest import DOC_SUFFIXES, load_catalog
 from ingest.parsers import parse_doc, read_product_rows
@@ -25,15 +26,16 @@ from ingest.parsers import parse_doc, read_product_rows
 MIN_PAGE_CHARS = 20  # fewer letters and digits than this: the page is probably a picture
 
 
-def pdf_problem(text: str) -> str | None:
-    """A scanned page would be lost without a word, so every page needs text."""
+def read_scan(path: Path, text: str = "") -> Page | None:
+    """OCR for a picture, or for the PDF pages without text. None: every page has text already."""
+    if path.suffix.lower() in IMAGE_SUFFIXES:
+        return read_picture(path)
     pages = re.split(r"^## Page \d+$", text, flags=re.M)[1:]  # parse_doc puts this title on every page
-    empty = [i for i, p in enumerate(pages, 1) if sum(c.isalnum() for c in p) < MIN_PAGE_CHARS]
-    if len(empty) == len(pages):
-        return "no text in the PDF (a scan?); OCR is not supported"
-    if empty:
-        return f"no text on page {', '.join(map(str, empty))} of {len(pages)} (a scan?); OCR is not supported"
-    return None
+    scanned = [i for i, p in enumerate(pages, 1) if sum(c.isalnum() for c in p) < MIN_PAGE_CHARS]
+    if not scanned:
+        return None
+    read = read_pdf_pages(path, scanned)
+    return join([read.get(i) or Page(p.strip(), 100) for i, p in enumerate(pages, 1)])
 
 
 def read_sheets(path: Path) -> tuple[list[tuple[str, str]], list[Result]]:
@@ -45,19 +47,31 @@ def read_sheets(path: Path) -> tuple[list[tuple[str, str]], list[Result]]:
         if f.name.startswith(".") or f.name in ("Thumbs.db", "desktop.ini"):
             continue
         name = str(f.relative_to(root))
-        if f.suffix.lower() not in DOC_SUFFIXES:
+        suffix = f.suffix.lower()
+        if suffix not in DOC_SUFFIXES | IMAGE_SUFFIXES:
             failed.append(Result(name, error=f"file type {f.suffix or '(none)'} is not supported"))
             continue
         try:
-            doc = parse_doc(f, root)
+            doc = parse_doc(f, root) if suffix in DOC_SUFFIXES else None
+            text = doc.text if doc else ""
+            page = read_scan(f, text) if suffix in {".pdf"} | IMAGE_SUFFIXES else None
+        except OcrError as exc:
+            failed.append(Result(name, error=str(exc)))
+            continue
+        except ImportError:
+            failed.append(Result(name, error="a scan: install the 'ocr' extra to read it"))
+            continue
         except Exception as exc:  # one unreadable file must not stop the batch
             failed.append(Result(name, error=f"cannot read file: {type(exc).__name__}"))
             continue
-        if f.suffix.lower() == ".pdf" and (problem := pdf_problem(doc.text)):
-            failed.append(Result(name, error=problem))
-            continue
-        if doc:
-            sheets.append((name, doc.text))
+        if page:
+            print(f"ocr     {name}: confidence {page.confidence:.0f}")
+            text = page.text
+            if error := doubt(page):  # a wrong number looks as good as a right one
+                failed.append(Result(name, error=error, raw=text))
+                continue
+        if text:
+            sheets.append((name, text))
     return sheets, failed
 
 

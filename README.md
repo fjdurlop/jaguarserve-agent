@@ -54,7 +54,7 @@ Internal role: set `INTERNAL_TOKENS` and paste a token in the page header. Inter
 
 ## Draft products from supplier sheets
 
-`python -m extract` reads messy supplier sheets (`.txt`, `.md`, `.html`, `.pdf`; Spanish or English) and
+`python -m extract` reads messy supplier sheets (`.txt`, `.md`, `.html`, `.pdf`, scans; Spanish or English) and
 writes draft product files in the format `python -m ingest` reads. The model drafts, a person approves:
 
 ```bash
@@ -65,7 +65,9 @@ uv run python -m ingest drafts/                                     # after revi
 
 - Drafts are always `internal`, and never carry a price or stock.
 - Each draft names the sheet it came from, and `sources.csv` lists them all.
-- Files it cannot read go to `needs_review.jsonl` too: PDFs with a scanned page (there is no OCR yet), images, spreadsheets.
+- Images and scanned PDF pages are read with Tesseract: `uv sync --extra docs --extra ocr` and
+  `sudo apt install tesseract-ocr tesseract-ocr-spa`. A scan that is not clear enough goes to a person, never to the model.
+- Files it cannot read, such as spreadsheets, go to `needs_review.jsonl` too.
 - A product with a missing SKU, or a SKU already in `CATALOG_PATH`, goes to `needs_review.jsonl`. With
   `STORE=pg` the database itself is not checked, so compare SKUs before ingesting.
 - It uses the chat model with a few-shot prompt. `EXTRACT_MODEL` selects another served model, such as a
@@ -76,6 +78,8 @@ To score a model on 100 synthetic sheets (two of the ten layouts appear only in 
 ```bash
 uv run python -m factory.lora.catalog_data                 # writes data/lora/catalog (gitignored)
 uv run python -m eval.run_extract --prompt fewshot         # against the running vLLM
+uv run python -m factory.lora.scans                        # the same sheets as scans, read back with OCR
+uv run python -m eval.run_extract --prompt fewshot --data data/lora/catalog/test_scan.jsonl
 ```
 
 ## Deploy on AWS (EKS, scale to zero)

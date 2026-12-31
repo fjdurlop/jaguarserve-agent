@@ -32,7 +32,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv sync --frozen --extra docs
+      - name: Install Tesseract and the fonts of the test scans
+        run: sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr tesseract-ocr-spa fonts-dejavu-core fonts-liberation
+      - run: uv sync --frozen --extra docs --extra ocr
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
       - name: Tests, Postgres suite included

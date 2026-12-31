@@ -2,12 +2,17 @@
 # Go or no-go: does LoRA work on the AWQ model we serve? Also scores the base model on the test sheets,
 # which is the score a trained adapter has to beat. Needs a running server: deploy/devbox.sh up && wait
 #
-#   deploy/lora_test.sh     about 45 min, results in data/lora/results/ (gitignored)
+#   deploy/lora_test.sh         about 20 min: scores on clean sheets, then the LoRA check
+#   deploy/lora_test.sh scans   about 15 min: few-shot score on clean sheets and on scans, no LoRA
+#
+# Results go to data/lora/results/ (gitignored).
 #
 # The server keeps running afterwards. Delete it with: deploy/devbox.sh down
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+WHAT="${1:-lora}"
+[[ "$WHAT" == lora || "$WHAT" == scans ]] || { echo "usage: deploy/lora_test.sh [lora|scans]" >&2; exit 2; }
 BOX="${DEVBOX:-deploy/devbox.sh}"
 IMAGE=vllm/vllm-openai:v0.33.0
 MODEL=Qwen/Qwen3-14B-AWQ
@@ -57,7 +62,8 @@ if curl -s -m 2 -o /dev/null "$URL"; then
 fi
 mkdir -p "$OUT"
 uv run python -m factory.lora.catalog_data >/dev/null
-log "download vLLM, the model and the test adapter (several minutes)"
+if [[ "$WHAT" == scans ]]; then uv run python -m factory.lora.scans | tee "$OUT/scans.txt"; fi
+log "download vLLM and the models (several minutes)"
 "$BOX" ssh bash -s <<EOF
 set -e
 mkdir -p ~/hf
@@ -73,9 +79,18 @@ trap 'kill -- -$TUNNEL 2>/dev/null || true' EXIT
 
 serve base
 uv run python -m eval.check_lora --save "$OUT/base.json"
-for prompt in short fewshot; do
+prompts=(short fewshot)
+if [[ "$WHAT" == scans ]]; then prompts=(fewshot); fi
+for prompt in "${prompts[@]}"; do
   uv run python -m eval.run_extract --prompt "$prompt" --concurrency 8 --out "$OUT/$prompt.jsonl" | tee "$OUT/$prompt.txt"
 done
+
+if [[ "$WHAT" == scans ]]; then
+  uv run python -m eval.run_extract --prompt fewshot --concurrency 8 --data data/lora/catalog/test_scan.jsonl \
+    --out "$OUT/fewshot-scan.jsonl" | tee "$OUT/fewshot-scan.txt"
+  log "results in $OUT. The server is still running and costs money: deploy/devbox.sh down"
+  exit 0
+fi
 
 serve lora --enable-lora --max-loras 2 --max-lora-rank "$ADAPTER_RANK" \
   --lora-modules test=/root/.cache/huggingface/test-adapter
