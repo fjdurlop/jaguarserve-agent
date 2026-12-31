@@ -64,6 +64,7 @@ def main() -> int:
     ap.add_argument("--prompt", choices=STYLES, default=s.extract_prompt)
     ap.add_argument("--concurrency", type=int, default=s.extract_concurrency)
     ap.add_argument("--out", type=Path, help="write every answer as JSONL")
+    ap.add_argument("--summary", type=Path, help="write the scores as JSON, for eval.keep_rule")
     args = ap.parse_args()
     rows = [json.loads(ln) for ln in args.data.read_text(encoding="utf-8").splitlines() if ln.strip()]
     try:
@@ -73,12 +74,16 @@ def main() -> int:
         return 2
     print(f"model={args.model} prompt={args.prompt} concurrency={args.concurrency}")
     print(f"{'group':<16}{'records':>8}{'valid %':>9}{'fields %':>10}{'invented %':>12}{'summary %':>11}")
-    for name, g in summarize(rows, results).items():
+    groups = summarize(rows, results)
+    for name, g in groups.items():
         print(
             f"{name:<16}{g['records']:>8}{g['valid_json']:>9}{g['field_score']:>10}"
             f"{g['invented']:>12}{g['summary_f1']:>11}"
         )
     print(f"sheets/s {len(rows) / seconds:.2f}")
+    if args.summary:
+        speed = {"model": args.model, "prompt": args.prompt, "sheets_per_s": len(rows) / seconds}
+        args.summary.write_text(json.dumps(speed | {"groups": groups}, indent=2), encoding="utf-8")
     if args.out:
         lines = (
             json.dumps({"id": r.id, "error": r.error, "raw": r.raw}, ensure_ascii=False) for r in results

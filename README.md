@@ -82,6 +82,14 @@ uv run python -m factory.lora.scans                        # the same sheets as 
 uv run python -m eval.run_extract --prompt fewshot --data data/lora/catalog/test_scan.jsonl
 ```
 
+To train a LoRA adapter for this task on Qwen3-4B and compare it with the 14B model, on a temporary GPU server:
+
+```bash
+deploy/devbox.sh up && deploy/devbox.sh wait
+deploy/lora_test.sh train                                  # trains, scores, says keep or not
+deploy/devbox.sh down
+```
+
 ## Deploy on AWS (EKS, scale to zero)
 
 The GPU scales to zero: no vLLM pod and no GPU node while nobody chats. A waiting chat wakes it.
