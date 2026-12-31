@@ -2,6 +2,7 @@
 # `lab-expires-at` (set by `make up`) that are past that time and tears down what bills: GPU and system
 # instances first, then node groups, then the cluster. `make down` still runs afterwards to clean the
 # Terraform state and anything Kubernetes created (load balancers, volumes).
+# It also terminates GPU dev servers (deploy/devbox.sh) past the same tag.
 
 data "archive_file" "reaper" {
   type        = "zip"

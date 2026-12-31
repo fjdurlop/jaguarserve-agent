@@ -20,3 +20,4 @@ lint-deploy:
 	helm lint deploy/helm/platform --set clusterName=x,nodeRole=y
 	helm lint deploy/helm/agent --set api.image.repository=x
 	bash -n deploy/lab.sh
+	bash -n deploy/devbox.sh

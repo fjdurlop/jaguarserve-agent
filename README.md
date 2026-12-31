@@ -108,6 +108,9 @@ deploy/lab.sh down          # deletes everything, then lists leftovers
 `deploy/lab.sh token` prints the internal-role token. A public ALB is optional (`enable_alb = true`,
 `ingress.enabled=true`).
 
+For experiments that need a GPU but no cluster, `deploy/devbox.sh` starts one server that deletes itself after
+3 hours: `up`, `wait`, `ssh` or `tunnel`, then `down`. `check` tests your permissions and creates nothing.
+
 Problems seen in real lab sessions (teardown hang, single-GPU rollout, GPU capacity) and their
 workarounds are in [`deploy/KNOWN_ISSUES.md`](deploy/KNOWN_ISSUES.md).
 

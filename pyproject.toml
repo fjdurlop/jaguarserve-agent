@@ -52,6 +52,7 @@ ignore = ["S101", "S311"]
 "tests/**" = ["S105", "S106"]
 "eval/**" = ["S603", "S607"]
 "scripts/pr_shot.py" = ["S603", "S607"]  # runs the commands the developer types
+"tests/test_devbox.py" = ["S105", "S106", "S603", "S607"]  # runs our own script
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
