@@ -25,7 +25,7 @@ from extract.schema import response_format
 SETS = {
     "training sheets": "data/lora/catalog/train_mixed.jsonl",
     "test sheets": "data/lora/catalog/test.jsonl",
-    "hand-written": "eval/hard_sheets.jsonl",
+    "AI-written": "eval/hard_sheets.jsonl",
 }
 MAX_ROWS = 20
 

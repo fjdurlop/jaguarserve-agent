@@ -1,4 +1,4 @@
-"""The hand-written sheets, and the check for products that fit no category."""
+"""The AI-written sheets, and the check for products that fit no category."""
 
 import json
 from pathlib import Path
@@ -54,7 +54,7 @@ def test_check_shows_when_the_schema_is_the_problem(monkeypatch, capsys):
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     monkeypatch.setattr(check_category, "AsyncOpenAI", lambda **_: client)
-    monkeypatch.setattr(check_category, "SETS", {"hand-written": "eval/hard_sheets.jsonl"})
+    monkeypatch.setattr(check_category, "SETS", {"AI-written": "eval/hard_sheets.jsonl"})
     assert check_category.main(["--model", "catalog"]) == 0
     out = capsys.readouterr().out
     assert "forced JSON  empty 0 of 10  wrong: stretcher 10" in out and "free         empty 10 of 10" in out

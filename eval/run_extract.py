@@ -5,7 +5,7 @@ uv run python -m eval.run_extract --prompt short
 uv run python -m eval.run_extract --prompt fewshot --out fewshot.jsonl
 uv run python -m eval.run_extract --prompt short --model catalog
 uv run python -m eval.run_extract --prompt fewshot --data data/lora/catalog/test_scan.jsonl   # OCR text
-uv run python -m eval.run_extract --prompt fewshot --data eval/hard_sheets.jsonl   # written by hand
+uv run python -m eval.run_extract --prompt fewshot --data eval/hard_sheets.jsonl   # AI-written
 """
 
 import argparse
@@ -38,7 +38,7 @@ def summarize(rows: list[dict], results: list[Result]) -> dict[str, dict]:
     for row, res in zip(rows, results, strict=True):
         s = score_one(res.product, row["expected"], row["accept"])
         layout = "unseen layouts" if row["layout"] in UNSEEN_LAYOUTS else "seen layouts"
-        names = ["all", row["lang"]] + [layout] * (row["layout"] != "hand")
+        names = ["all", row["lang"]] + [layout] * (row["layout"] != "ai")
         names += ["no category"] * (row["expected"]["category"] is None)
         if "scan" in row:
             names += [f"{row['scan']} scan"] + ["clear enough"] * (not row["doubt"])

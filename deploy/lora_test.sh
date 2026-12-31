@@ -5,7 +5,7 @@
 #   deploy/lora_test.sh scans   about 25 min: the 14B and the 4B model on clean sheets and on scans, no LoRA
 #   deploy/lora_test.sh train   trains the adapter on the 4B model, scores it, says keep or not.
 #                               Try it first with TRAIN_ARGS="--max-steps 20"
-#   deploy/lora_test.sh hard    about 25 min: the 14B and an adapter you trained, on hand-written sheets.
+#   deploy/lora_test.sh hard    about 30 min: the 14B, the 4B and an adapter you trained, on AI-written sheets.
 #                               Needs ADAPTER_DIR=data/lora/results/<run>/adapter
 #
 # Results go to data/lora/results/ (gitignored).
@@ -145,7 +145,10 @@ if [[ "$WHAT" == hard ]]; then
   tar -cz -C "$ADAPTER_DIR" . | "$BOX" ssh "sudo rm -rf ~/hf/catalog && sudo mkdir -p ~/hf/catalog && sudo tar -xz -C ~/hf/catalog"
   MODEL="$SMALL" MODEL_REV="$SMALL_REV" LLM_MODEL=catalog
   serve_adapter catalog
-  score catalog short hard_sheets
+  for prompt in short fewshot; do score catalog "$prompt" hard_sheets; done
+  LLM_MODEL="$SMALL" # the same server also answers without the adapter
+  for prompt in short fewshot; do score 4b "$prompt" hard_sheets; done
+  LLM_MODEL=catalog
   uv run python -m eval.check_category --model catalog | tee "$OUT/category-compressed.txt"
   MODEL="$TRAIN" MODEL_REV="$TRAIN_REV" QUANT=""
   serve_adapter full
