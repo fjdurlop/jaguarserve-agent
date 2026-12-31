@@ -13,9 +13,10 @@ from agent.catalog.memory import MemoryCatalog
 from agent.config import get_settings
 from agent.embeddings import get_embedder
 from extract.client import MAX_SHEET_CHARS, Extractor, Result, ServerError, extract_many
-from extract.draft import REVIEW_FILE, read_reviewed, write_drafts
+from extract.draft import REVIEW_FILE, clean, drafted_before, read_reviewed, write_drafts
 from extract.prompts import EXAMPLES, RULES, build_messages
 from extract.schema import CATEGORIES, ProductSheet, response_format
+from factory.lora.catalog_data import build
 from ingest import load_catalog
 
 DEMO = Path("data/demo_catalog")
@@ -165,8 +166,34 @@ def test_prices_and_stock_are_removed(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "over",
+    [
+        {"summary": "Only 18,900 this month, 14 units in stock"},
+        {"summary": "Precio 18.900, buen equipo"},
+        {"summary": "Quiet unit, delivery in 5 days"},
+        {"specs": [{"name": "Availability", "value": "14 units"}]},
+        {"specs": [{"name": "MSRP", "value": "18,900"}]},
+        {"specs": [{"name": "Delivery", "value": "15 days"}]},
+    ],
+)
+def test_commercial_text_without_a_currency_is_removed(over):
+    p, removed = clean(product(**({"summary": None, "specs": []} | over)))
+    assert removed and p.summary is None and p.specs == []
+
+
+def test_real_facts_are_not_taken_for_commercial_data():
+    names = ("Oxygen delivery", "Delivery pressure", "Delivery rate")
+    p = product(summary="Low-cost ultrasound.", specs=[{"name": n, "value": "5 L/min"} for n in names])
+    assert clean(p) == (p, [])
+    for rows in build().values():
+        for row in rows:
+            assert clean(ProductSheet.model_validate(row["expected"]))[1] == [], row["id"]
+
+
+@pytest.mark.parametrize(
     ("over", "problem"),
     [
+        ({"name": "Altoscan 1 USD 900"}, "price in the name"),
         ({"sku": None}, "missing sku"),
         ({"sku": "a b"}, "sku: use"),
         ({"sku": "vm-us-210"}, "already exists"),
@@ -194,6 +221,24 @@ def test_reviewed_file_can_be_drafted(tmp_path):
     assert write_drafts(read_reviewed(review), tmp_path / "d2", set()).drafted == ["AB-US-9"]
 
 
+def test_a_duplicate_does_not_pass_on_a_later_run(tmp_path):
+    two = [Result("a.txt", product=product()), Result("b.txt", product=product(name="Other"))]
+    write_drafts(two, tmp_path / "d1", set())
+    for before, after in (("d1", "d2"), ("d2", "d3")):  # unchanged review file, twice
+        review = tmp_path / before / REVIEW_FILE
+        report = write_drafts(read_reviewed(review), tmp_path / after, set(), drafted_before(review))
+        assert report.drafted == [] and "already exists" in report.review[0]["problems"][0]
+
+
+def test_a_draft_names_its_sheet_but_the_catalog_does_not(tmp_path):
+    write_drafts([Result("mail/a.txt", product=product())], tmp_path / "d", set())
+    assert "source: mail/a.txt\n" in (tmp_path / "d/docs/en/AB-US-1.md").read_text()
+    assert "AB-US-1,mail/a.txt,d" in (tmp_path / "d/sources.csv").read_text()
+    store = MemoryCatalog(get_embedder("hash"))
+    assert load_catalog(tmp_path / "d", store).rejects == []
+    assert "mail/a.txt" not in str(vars(store))
+
+
 def test_existing_folder_is_never_overwritten(tmp_path):
     (tmp_path / "mine.txt").write_text("x")
     with pytest.raises(FileExistsError):
@@ -208,7 +253,6 @@ def sheets(tmp_path):
     folder = tmp_path / "sheets"
     folder.mkdir()
     (folder / "ok.txt").write_text("good sheet")
-    (folder / "photo.png").write_bytes(b"x")
     return folder
 
 
@@ -246,3 +290,27 @@ def test_cli_stops_on_server_error(tmp_path, sheets, monkeypatch, capsys):
 
 def test_default_model_is_the_chat_model():
     assert get_settings().extract_model == "" and get_settings().extract_prompt == "fewshot"
+
+
+def test_cli_files_it_cannot_read_go_to_review(tmp_path, sheets, monkeypatch, capsys):
+    pypdf = pytest.importorskip("pypdf")
+    scan = pypdf.PdfWriter()
+    scan.add_blank_page(200, 200)
+    scan.write(sheets / "scan.pdf")
+    (sheets / "photo.png").write_bytes(b"x")
+    (sheets / ".DS_Store").write_bytes(b"x")
+    sent = []
+    use_model(monkeypatch, lambda i: sent.append(i) or Result(i, product=product()))
+    assert cli.main([str(sheets), "--out", str(tmp_path / "a")]) == 1
+    out = capsys.readouterr().out
+    assert sent == ["ok.txt"] and "drafted=1 needs_review=2" in out
+    assert "scan.pdf: no text in the PDF" in out and "photo.png: file type .png" in out
+
+
+def test_cli_checks_a_review_file_against_the_first_drafts(tmp_path, sheets, monkeypatch, capsys):
+    (sheets / "same.txt").write_text("same code")
+    use_model(monkeypatch, lambda i: Result(i, product=product()))
+    assert cli.main([str(sheets), "--out", str(tmp_path / "a")]) == 1
+    assert cli.main([str(tmp_path / "a" / REVIEW_FILE), "--out", str(tmp_path / "b")]) == 1
+    assert "already exists" in capsys.readouterr().out
+    assert not (tmp_path / "b" / "products.csv").exists()

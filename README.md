@@ -64,6 +64,8 @@ uv run python -m ingest drafts/                                     # after revi
 ```
 
 - Drafts are always `internal`, and never carry a price or stock.
+- Each draft names the sheet it came from, and `sources.csv` lists them all.
+- Files it cannot read go to `needs_review.jsonl` too: scanned PDFs (there is no OCR yet), images, spreadsheets.
 - A product with a missing SKU, or a SKU already in `CATALOG_PATH`, goes to `needs_review.jsonl`. With
   `STORE=pg` the database itself is not checked, so compare SKUs before ingesting.
 - It uses the chat model with a few-shot prompt. `EXTRACT_MODEL` selects another served model, such as a

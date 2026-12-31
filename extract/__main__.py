@@ -9,6 +9,7 @@ Exit code: 0 all drafted · 1 some need review · 2 nothing was done.
 
 import argparse
 import asyncio
+import re
 import sys
 from pathlib import Path
 
@@ -16,10 +17,12 @@ from agent.catalog.memory import MemoryCatalog
 from agent.config import get_settings
 from agent.embeddings import get_embedder
 from extract.client import Extractor, Result, ServerError, extract_many
-from extract.draft import REVIEW_FILE, read_reviewed, write_drafts
+from extract.draft import REVIEW_FILE, SOURCES_FILE, drafted_before, read_reviewed, write_drafts
 from extract.prompts import STYLES
 from ingest import DOC_SUFFIXES, load_catalog
 from ingest.parsers import parse_doc, read_product_rows
+
+MIN_PDF_CHARS = 20  # fewer letters and digits than this: the PDF is a picture
 
 
 def read_sheets(path: Path) -> tuple[list[tuple[str, str]], list[Result]]:
@@ -28,14 +31,22 @@ def read_sheets(path: Path) -> tuple[list[tuple[str, str]], list[Result]]:
     files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
     sheets, failed = [], []
     for f in files:
-        if f.suffix.lower() not in DOC_SUFFIXES:
+        if f.name.startswith(".") or f.name in ("Thumbs.db", "desktop.ini"):
             continue
         name = str(f.relative_to(root))
+        if f.suffix.lower() not in DOC_SUFFIXES:
+            failed.append(Result(name, error=f"file type {f.suffix or '(none)'} is not supported"))
+            continue
         try:
             doc = parse_doc(f, root)
         except Exception as exc:  # one unreadable file must not stop the batch
             failed.append(Result(name, error=f"cannot read file: {type(exc).__name__}"))
             continue
+        if f.suffix.lower() == ".pdf":  # parse_doc adds a "## Page N" title to every page
+            text = re.sub(r"^## Page \d+$", "", doc.text, flags=re.M)
+            if sum(c.isalnum() for c in text) < MIN_PDF_CHARS:
+                failed.append(Result(name, error="no text in the PDF (a scan?); OCR is not supported"))
+                continue
         if doc:
             sheets.append((name, doc.text))
     return sheets, failed
@@ -76,7 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"--out must be a new or empty folder: {args.out}", file=sys.stderr)
         return 2
 
+    earlier = []
     if args.path.suffix == ".jsonl":
+        earlier = drafted_before(args.path)
+        if not (args.path.parent / SOURCES_FILE).is_file():
+            print(f"note: no {SOURCES_FILE} next to {args.path.name}: earlier drafts are not checked")
         try:
             results = read_reviewed(args.path)
         except (ValueError, KeyError) as exc:  # bad JSON or a product that breaks the schema
@@ -97,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if s.store == "pg":
         print(f"note: only SKUs in {args.catalog} are checked for duplicates, not the database")
-    report = write_drafts(results, args.out, existing_skus(args.catalog))
+    report = write_drafts(results, args.out, existing_skus(args.catalog), earlier)
     for item in report.removed:
         print(f"removed {item}")
     for item in report.review:
