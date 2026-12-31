@@ -22,7 +22,18 @@ from extract.prompts import STYLES
 from ingest import DOC_SUFFIXES, load_catalog
 from ingest.parsers import parse_doc, read_product_rows
 
-MIN_PDF_CHARS = 20  # fewer letters and digits than this: the PDF is a picture
+MIN_PAGE_CHARS = 20  # fewer letters and digits than this: the page is probably a picture
+
+
+def pdf_problem(text: str) -> str | None:
+    """A scanned page would be lost without a word, so every page needs text."""
+    pages = re.split(r"^## Page \d+$", text, flags=re.M)[1:]  # parse_doc puts this title on every page
+    empty = [i for i, p in enumerate(pages, 1) if sum(c.isalnum() for c in p) < MIN_PAGE_CHARS]
+    if len(empty) == len(pages):
+        return "no text in the PDF (a scan?); OCR is not supported"
+    if empty:
+        return f"no text on page {', '.join(map(str, empty))} of {len(pages)} (a scan?); OCR is not supported"
+    return None
 
 
 def read_sheets(path: Path) -> tuple[list[tuple[str, str]], list[Result]]:
@@ -42,11 +53,9 @@ def read_sheets(path: Path) -> tuple[list[tuple[str, str]], list[Result]]:
         except Exception as exc:  # one unreadable file must not stop the batch
             failed.append(Result(name, error=f"cannot read file: {type(exc).__name__}"))
             continue
-        if f.suffix.lower() == ".pdf":  # parse_doc adds a "## Page N" title to every page
-            text = re.sub(r"^## Page \d+$", "", doc.text, flags=re.M)
-            if sum(c.isalnum() for c in text) < MIN_PDF_CHARS:
-                failed.append(Result(name, error="no text in the PDF (a scan?); OCR is not supported"))
-                continue
+        if f.suffix.lower() == ".pdf" and (problem := pdf_problem(doc.text)):
+            failed.append(Result(name, error=problem))
+            continue
         if doc:
             sheets.append((name, doc.text))
     return sheets, failed
