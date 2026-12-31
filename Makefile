@@ -21,3 +21,4 @@ lint-deploy:
 	helm lint deploy/helm/agent --set api.image.repository=x
 	bash -n deploy/lab.sh
 	bash -n deploy/devbox.sh
+	bash -n deploy/lora_test.sh
