@@ -118,7 +118,11 @@ TEST_DATABASE_URL=postgresql://... uv run pytest -m pg     # Postgres suite (dis
 uv run python -m eval.probe_tools   # tool-calling probe against the running vLLM (20 prompts)
 uv run python -m eval.run_redteam   # 40 red-team prompts against the running API
 make lint-deploy                    # terraform fmt/validate, helm lint (no AWS calls)
+python3 scripts/smoke.py            # smoke test against a running API (no model needed)
 ```
+
+GitHub Actions runs these on every pull request (`.github/workflows/ci.yml`), with a real Postgres and the built
+image. The two `eval` commands need a model server, so they stay manual.
 
 ## Branches
 
