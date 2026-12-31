@@ -22,9 +22,9 @@ def test_sizes_seed_and_coverage(data):
     assert {k: len(v) for k, v in data.items()} == SIZES
     assert build() == data
     assert build(seed=8)["test"] != data["test"]
-    assert {k.category for k in KINDS} == {*CATEGORIES, None}
+    assert {k.category for k in KINDS} == set(CATEGORIES)
     for rows in data.values():
-        assert {r["expected"]["category"] for r in rows} == {*CATEGORIES, None}
+        assert {r["expected"]["category"] for r in rows} == {*CATEGORIES, "other"}
         assert {r["lang"] for r in rows} == {"en", "es"}
 
 
@@ -69,6 +69,9 @@ def test_every_unit_spelling_is_understood():
         ("4.8 kg", "4.9 kg", False),
         ("4.8 kg", "4.8 g", False),
         ("24 months", "24 h", False),
+        ("85 degrees C", "85 °C", True),
+        ("0-80°", "0 to 80 degrees", True),
+        ("2 yrs", "2 years", True),
         ("steel", "aluminum", False),
     ],
 )

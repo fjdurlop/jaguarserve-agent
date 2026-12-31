@@ -14,9 +14,22 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from factory.lora.catalog_terms import BRANDS, ENDINGS, KINDS, STEMS, UNIT_EN, UNIT_ES, SpecKind
+from factory.lora.catalog_terms import (
+    BRANDS,
+    ENDINGS,
+    EXTRAS,
+    KINDS,
+    OTHERS,
+    PARTS,
+    SENTENCES,
+    STEMS,
+    UNIT_EN,
+    UNIT_ES,
+    SpecKind,
+)
 
-SIZES = {"train": 600, "val": 100, "test": 100}
+SIZES = {"train": 1200, "val": 150, "test": 100}
+OTHER_EVERY = 4  # one product in four fits no category
 SEED = 7
 
 NO_VALUE = {"en": ("N/A", "TBD", "-", "on request"), "es": ("N/D", "por definir", "-", "consultar")}
@@ -41,6 +54,7 @@ WORDS = {
         "is": "The {name} is a product of type {noun}.",
         "maker_line": "Made by {maker}.",
         "sku_line": "Order code {sku}.",
+        "by": ("by {}", "made by {}", "from {}", "{}", "{} (maker)"),
     },
     "es": {
         "product": ("Producto", "Modelo", "Artículo"),
@@ -62,6 +76,7 @@ WORDS = {
         "is": "El {name} es un producto de tipo {noun}.",
         "maker_line": "Fabricado por {maker}.",
         "sku_line": "Código de pedido {sku}.",
+        "by": ("de {}", "fabricado por {}", "marca {}", "{}", "{} (fabricante)"),
     },
 }
 
@@ -77,6 +92,17 @@ def _spec(rng: random.Random, kind: SpecKind, lang: str) -> tuple[dict, dict, st
     if kind.options:
         en, es = rng.choice(kind.options)
         return {"name": kind.en, "value": en}, accept, label, es if lang == "es" else en
+    if kind.span:
+        low = rng.randint(int(kind.low), int(kind.high) - 1)
+        high = rng.randint(low + 1, int(kind.high))
+        unit = rng.choice((UNIT_ES if lang == "es" else UNIT_EN).get(kind.unit, (kind.unit,)))
+        to = rng.choice((" - ", "-", " a " if lang == "es" else " to "))
+        return (
+            {"name": kind.en, "value": f"{low} to {high} {kind.unit}"},
+            accept,
+            label,
+            f"{low}{to}{high} {unit}",
+        )
     steps = round((kind.high - kind.low) / kind.step)
     number = _number(round(kind.low + kind.step * rng.randint(0, steps), 2))
     shown = number.replace(".", ",") if lang == "es" and rng.random() < 0.6 else number
@@ -175,6 +201,27 @@ def _value_below(rng, w, s):
     return [x for k, v in _head(rng, w, s) + s["specs"] for x in (k.upper(), f"   {v}")] + _tail(s)
 
 
+def _no_labels(rng, w, s):
+    """Who made it and the code come without a label, as on a flyer."""
+    by = rng.choice(w["by"]).format(s["maker"]) if s["maker"] else None
+    top = [s["name"], by, s["sku"]]
+    if rng.random() < 0.5:
+        rng.shuffle(top)
+    top = [x for x in top if x]
+    if rng.random() < 0.4:
+        top = [rng.choice((" / ", " | ", ", ", " - ")).join(top)]
+    top.insert(rng.choice((0, 0, len(top))), s["noun"].capitalize())
+    sep = rng.choice((" ", ": ", " .... "))
+    return top + [f"{k}{sep}{v}" for k, v in s["specs"]] + _tail(s)
+
+
+def _running_text(rng, w, s):
+    by = f" {rng.choice(w['by']).format(s['maker'])}" if s["maker"] else ""
+    code = f" ({s['sku']})" if s["sku"] else ""
+    specs = rng.choice((", ", "; ", ". ")).join(f"{k} {v}" for k, v in s["specs"])
+    return [f"{s['name']}{code}, {s['noun']}{by}. {specs}.", *_tail(s)]
+
+
 SEEN_LAYOUTS: dict[str, Callable] = {
     "key_value": _key_value,
     "broken_table": _broken_table,
@@ -184,6 +231,8 @@ SEEN_LAYOUTS: dict[str, Callable] = {
     "semicolons": _semicolons,
     "two_per_line": _two_per_line,
     "email": _email,
+    "no_labels": _no_labels,
+    "running_text": _running_text,
 }
 UNSEEN_LAYOUTS: dict[str, Callable] = {"header_row": _header_row, "value_below": _value_below}
 
@@ -191,9 +240,46 @@ UNSEEN_LAYOUTS: dict[str, Callable] = {"header_row": _header_row, "value_below":
 # --- rows -----------------------------------------------------------------------------------------------
 
 
+def _model(rng: random.Random) -> str:
+    number = rng.randint(1, 99)
+    return rng.choice(
+        (f"{rng.choice(('', 'X', 'S'))}{number * 10}", f"{number}", f"{rng.choice('ACDHKT')}{number % 9 + 1}")
+        + (f"{rng.choice(('Plus', 'Lite', 'Max', 'II'))}", f"{rng.choice('BEFGLR')}-{number}")
+    )
+
+
+def _sku(rng: random.Random, maker: str | None, name: str, model: str) -> str:
+    head = (maker or name)[:2].upper()
+    mid = "".join(rng.choices("ABCDEFGHKLMNPRSTVX", k=2))
+    n = rng.randint(100, 9999)
+    return rng.choice(
+        (f"{head}-{mid}-{model.upper()}",) * 3
+        + (
+            f"{head}{n}",
+            f"{n}-{mid}",
+            f"{head}.{n}.{mid}",
+            f"{rng.randint(10, 99)}.{n}",
+            f"{head} {n}",
+            f"{mid}/{n}",
+        )
+    )
+
+
+def _sentence(rng: random.Random, pool: str) -> tuple[str, str]:
+    what = rng.choice(("place", "feature"))
+    en, es = rng.choice(SENTENCES[what])
+    part_en, part_es = rng.choice(PARTS[pool][what])
+    return en.format(part_en), es.format(part_es)
+
+
 def make_row(rng: random.Random, split: str, i: int, used: set[str]) -> dict:
     pool = "test" if split == "test" else "train"
-    kind = KINDS[i % len(KINDS)]
+    other = i % OTHER_EVERY == 0
+    kind = (
+        OTHERS[pool][i // OTHER_EVERY % len(OTHERS[pool])]
+        if other
+        else KINDS[(i - i // OTHER_EVERY - 1) % len(KINDS)]
+    )
     lang = rng.choice(("en", "es"))
     if split == "test" and (i // len(KINDS) + i) % 2:
         layout, render = rng.choice(list(UNSEEN_LAYOUTS.items()))
@@ -201,7 +287,7 @@ def make_row(rng: random.Random, split: str, i: int, used: set[str]) -> dict:
         layout, render = rng.choice(list(SEEN_LAYOUTS.items()))
 
     while True:
-        model = f"{rng.choice(('', 'X', 'S'))}{rng.randint(1, 99) * 10}"
+        model = _model(rng)
         name = f"{rng.choice(STEMS[pool])}{rng.choice(ENDINGS)} {model}"
         if name not in used:
             used.add(name)
@@ -209,11 +295,18 @@ def make_row(rng: random.Random, split: str, i: int, used: set[str]) -> dict:
     maker = rng.choice(BRANDS[pool]) if rng.random() < 0.8 else None
     sku = None
     if rng.random() < 0.6:
-        letters = "".join(rng.choices("ABCDEFGHKLMNPRSTVX", k=2))
-        sku = f"{(maker or name)[:2].upper()}-{letters}-{model}"
-    about = rng.choice(kind.summaries) if rng.random() < 0.7 else None
+        while sku is None or sku in used:
+            sku = _sku(rng, maker, name, model)
+        used.add(sku)
+    about = None
+    if rng.random() < 0.7:
+        fixed = kind.summaries and rng.random() < 0.3
+        about = rng.choice(kind.summaries) if fixed else _sentence(rng, pool)
 
-    chosen = rng.sample(kind.specs, rng.randint(3, len(kind.specs)))
+    chosen = rng.sample(kind.specs, rng.randint(min(2, len(kind.specs)), len(kind.specs)))
+    names = {k.en for k in chosen}
+    chosen += [k for k in rng.sample(EXTRAS, rng.randint(0, 4)) if k.en not in names]
+    rng.shuffle(chosen)
     specs, accept, shown = [], {}, []
     for n, k in enumerate(chosen):
         spec, ok, label, value = _spec(rng, k, lang)
@@ -283,6 +376,9 @@ def check_leaks(data: dict[str, list[dict]]) -> list[str]:
         both = seen & {r["expected"][field] for r in data["test"]}
         if both:
             problems.append(f"{field} in train and test: {sorted(both)[:3]}")
+    others = [{n for k in OTHERS[pool] for n in k.nouns_en + k.nouns_es} for pool in ("train", "test")]
+    if others[0] & others[1]:
+        problems.append("a product without a category is in train and test")
     if {r["sheet"] for r in learned} & {r["sheet"] for r in data["test"]}:
         problems.append("same sheet in train and test")
     if {r["layout"] for r in learned} & set(UNSEEN_LAYOUTS):

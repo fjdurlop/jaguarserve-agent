@@ -1,7 +1,7 @@
 """Compare extracted products with the known answers.
 
 - field score: correct fields / expected fields. Fields are sku, name, manufacturer, category (a null that
-  should be null counts as correct) and each expected spec.
+  should be null counts as correct, and "other" is an empty category) and each expected spec.
 - invented: values the sheet does not contain (a filled field that should be null, or an extra spec),
   as a share of all values returned. A wrong value for a real field lowers the field score instead.
 - summary: word overlap (F1), reported apart because wording can differ and still be right.
@@ -12,7 +12,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
-from extract.schema import ProductSheet
+from extract.schema import OTHER, ProductSheet
 
 SCALARS = ("sku", "name", "manufacturer", "category")
 
@@ -22,6 +22,8 @@ UNITS: dict[str, tuple[str, ...]] = {
     "min": ("mins", "minute", "minutes", "minuto", "minutos"),
     "s": ("sec", "secs", "seconds", "seg", "segundos"),
     "months": ("month", "mo", "mos", "mes", "meses"),
+    "years": ("year", "yr", "yrs", "ano", "anos"),
+    "degrees": ("degree", "deg", "°", "º", "grado", "grados"),
     "kg": ("kgs", "kilogram", "kilograms", "kilos"),
     "g": ("gr", "grs", "grams", "gramos"),
     "w": ("watt", "watts", "vatios"),
@@ -60,12 +62,12 @@ def norm_text(text: str | None) -> str:
 
 def norm_value(text: str) -> tuple:
     """'4,8 kgs' and '4800 g' both become (4.8, 'kg'). Text without a number becomes its words."""
-    t = _plain(text)
+    t = re.sub(r"(?:°|\bdeg(?:rees)?\b)\s*c\b", "°c", _plain(text))
     t = re.sub(r"(?<=\d),(?=\d{1,2}(?!\d))", ".", t)
     t = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", t)
     t = re.sub(r"(?<=[\d%])\s*(?:-|–|—|\bto\b|\ba\b)\s*(?=\d)", " ~ ", t)
     out: list = []
-    for tok in re.findall(r"\d+(?:\.\d+)?|~|[^\W\d_]+(?:/[^\W\d_]+)?|°c|%|\"|\+", t):
+    for tok in re.findall(r"\d+(?:\.\d+)?|~|[^\W\d_]+(?:/[^\W\d_]+)?|°c|°|%|\"|\+", t):
         if re.fullmatch(r"\d+(?:\.\d+)?", tok):
             out.append(float(tok))
         else:
@@ -130,6 +132,8 @@ def score_one(got: ProductSheet | None, expected: dict, accept: dict | None = No
     s.valid = 1
     for f in SCALARS:
         have, want = norm_text(getattr(got, f)), norm_text(expected[f])
+        if f == "category":
+            have, want = ("" if x == OTHER else x for x in (have, want))
         s.correct += have == want
         s.returned += bool(have)
         s.invented += bool(have) and not want

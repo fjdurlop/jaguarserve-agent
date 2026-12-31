@@ -6,7 +6,7 @@
 
 import json
 
-from extract.schema import CATEGORIES
+from extract.schema import CATEGORIES, OTHER
 
 SHORT = "Extract the product from the supplier sheet as JSON. Use null for anything the sheet does not say."
 
@@ -19,7 +19,7 @@ Rules
 - name: product name and model only, without the manufacturer or the kind of equipment.
 - sku: the product code (SKU, Ref, Code, P/N), or null.
 - manufacturer: the maker, or null.
-- category: one of {", ".join(CATEGORIES)}. Null if none of them fits.
+- category: one of {", ".join(CATEGORIES)}. "{OTHER}" if none of them fits.
 - summary: the sentence that describes the product, in English, or null if there is no such sentence.
 - specs: one entry per technical value, name and value in English.
   - Write names in full: "Batt." is "Battery", "Peso" is "Weight".
@@ -69,7 +69,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             "sku": None,
             "name": "Warmelo B2",
             "manufacturer": "Ostrava Lindt Labs",
-            "category": None,
+            "category": OTHER,
             "summary": None,
             "specs": [{"name": "Power", "value": "180 W"}, {"name": "Weight", "value": "2.9 kg"}],
         },

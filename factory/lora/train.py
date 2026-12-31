@@ -7,6 +7,7 @@ python -m factory.lora.train --model Qwen/Qwen3-4B --data data/lora/catalog --ou
 
 - The prompt is the `short` one, built by the same code that calls the served model.
 - Only the answer is learned: the prompt tokens do not count in the loss.
+- After each epoch it also counts the right categories: one wrong word hardly moves the average loss.
 - The adapter with the lowest validation loss is kept, not the last one.
 """
 
@@ -37,7 +38,10 @@ def encode(tokenizer, row: dict, max_tokens: int = 4096) -> dict:
     a = tokenizer(answer, add_special_tokens=False)["input_ids"]
     if len(p) + len(a) > max_tokens:  # cutting it would teach half an answer
         raise ValueError(f"{row['id']}: {len(p) + len(a)} tokens, more than {max_tokens}")
-    return {"input_ids": p + a, "labels": [IGNORE] * len(p) + a}
+    before, after = answer.split('"category": "', 1)
+    start = len(tokenizer(before + '"category": "', add_special_tokens=False)["input_ids"])
+    end = start + len(tokenizer(after.split('"', 1)[0], add_special_tokens=False)["input_ids"])
+    return {"input_ids": p + a, "labels": [IGNORE] * len(p) + a, "category": (len(p) + start, len(p) + end)}
 
 
 def collate(rows: list[dict], pad: int, device):
@@ -68,20 +72,25 @@ def rate(step: int, steps: int, top: float) -> float:
     return top * 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, steps - warm)))
 
 
-def validation_loss(model, rows, size, pad, autocast) -> float:
-    """Mean per answer token, so long answers weigh what they should."""
+def validate(model, rows, size, pad, autocast) -> tuple[float, float]:
+    """(mean loss per answer token, share of rows where the model would write the right category)."""
     import torch
 
     model.eval()
-    total = count = 0
+    total = count = right = 0
     with torch.no_grad(), autocast():
         for i in range(0, len(rows), size):
             batch = collate(rows[i : i + size], pad, model.device)
             n = int((batch["labels"][:, 1:] != IGNORE).sum())
-            total += model(**batch).loss.item() * n
+            out = model(**batch)
+            total += out.loss.item() * n
             count += n
+            for k, row in enumerate(rows[i : i + size]):
+                start, end = row["category"]
+                best = out.logits[k, start - 1 : end - 1].argmax(-1)
+                right += best.tolist() == row["input_ids"][start:end]
     model.train()
-    return total / count
+    return total / count, right / len(rows)
 
 
 def train(model, train_rows, val_rows, pad: int, out: Path, args) -> dict:
@@ -108,9 +117,18 @@ def train(model, train_rows, val_rows, pad: int, out: Path, args) -> dict:
     steps = args.epochs * math.ceil(len(train_rows) / args.batch)
     steps = min(steps, args.max_steps or steps)
 
-    history = [{"step": 0, "val_loss": validation_loss(model, val_rows, args.batch, pad, autocast)}]
-    print(f"step 0/{steps} val_loss {history[0]['val_loss']:.4f}", flush=True)
+    history = []
     best, step, start = math.inf, 0, time.time()
+
+    def check() -> float:
+        loss, categories = validate(model, val_rows, args.batch, pad, autocast)
+        history.append({"step": step, "val_loss": loss, "val_category": categories})
+        print(
+            f"step {step}/{steps} val_loss {loss:.4f}, categories right {100 * categories:.0f} %", flush=True
+        )
+        return loss
+
+    check()
     model.train()
     for epoch in range(args.epochs):
         for rows in batches(train_rows, args.batch, rng, longest_first=epoch == 0):
@@ -131,13 +149,11 @@ def train(model, train_rows, val_rows, pad: int, out: Path, args) -> dict:
                 minutes = (time.time() - start) / 60
                 left = minutes / step * (steps - step)
                 print(f"step {step}/{steps} loss {loss.item():.4f}, about {left:.0f} min left", flush=True)
-        val = validation_loss(model, val_rows, args.batch, pad, autocast)
-        history.append({"step": step, "val_loss": val})
-        kept = val < best
-        if kept:
+        val = check()
+        if val < best:
             best = val
             model.save_pretrained(out)
-        print(f"step {step}/{steps} val_loss {val:.4f}{' (kept)' if kept else ''}", flush=True)
+            print("  kept", flush=True)
         if step == steps:
             break
     gb = torch.cuda.max_memory_allocated() / 2**30 if cuda else 0

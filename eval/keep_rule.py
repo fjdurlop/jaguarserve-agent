@@ -10,13 +10,18 @@ import json
 import sys
 from pathlib import Path
 
-MAX_POINTS_LOWER = 1.0  # fields right, on layouts that are not in the training data
+MAX_POINTS_LOWER = 1.0  # fields right
 MIN_SPEED = 2.0  # times the sheets per second
-SETS = {"test": "clean sheets", "test_scan": "scans"}
+# Test file: (title, group of the scores). Generated sheets count only in layouts never trained on.
+SETS = {
+    "test": ("clean sheets", "unseen layouts"),
+    "test_scan": ("scans", "unseen layouts"),
+    "hard_sheets_2": ("AI-written sheets", "all"),
+}
 
 
-def verdict(big: dict, small: dict) -> list[tuple[bool, str]]:
-    fields, target = (x["groups"]["unseen layouts"]["field_score"] for x in (small, big))
+def verdict(big: dict, small: dict, group: str) -> list[tuple[bool, str]]:
+    fields, target = (x["groups"][group]["field_score"] for x in (small, big))
     invented, limit = (x["groups"]["all"]["invented"] for x in (small, big))
     speed, base = small["sheets_per_s"], big["sheets_per_s"]
     target -= MAX_POINTS_LOWER
@@ -34,13 +39,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--small", default="catalog-short")
     args = ap.parse_args(argv)
     keep = True
-    for data, label in SETS.items():
+    for data, (label, group) in SETS.items():
         big, small = (
             json.loads((args.run / f"{name}-{data}.summary.json").read_text())
             for name in (args.big, args.small)
         )
         print(label)
-        for ok, text in verdict(big, small):
+        for ok, text in verdict(big, small, group):
             print(f"  {'ok  ' if ok else 'FAIL'} {text}")
             keep &= ok
     print("KEEP the adapter" if keep else "DO NOT KEEP the adapter")
