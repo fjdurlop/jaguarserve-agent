@@ -4,6 +4,7 @@ uv run python -m factory.lora.catalog_data                 # once, writes data/l
 uv run python -m eval.run_extract --prompt short
 uv run python -m eval.run_extract --prompt fewshot --out fewshot.jsonl
 uv run python -m eval.run_extract --prompt short --model catalog
+uv run python -m eval.run_extract --prompt fewshot --data data/lora/catalog/test_scan.jsonl   # OCR text
 """
 
 import argparse
@@ -27,11 +28,18 @@ def summarize(rows: list[dict], results: list[Result]) -> dict[str, dict]:
         "unseen layouts": Score(),
         "en": Score(),
         "es": Score(),
+        "light scan": Score(),
+        "medium scan": Score(),
+        "heavy scan": Score(),
+        "clear enough": Score(),  # scans that extract would not send to a person
     }
     for row, res in zip(rows, results, strict=True):
         s = score_one(res.product, row["expected"], row["accept"])
         layout = "unseen layouts" if row["layout"] in UNSEEN_LAYOUTS else "seen layouts"
-        for name in ("all", layout, row["lang"]):
+        names = ["all", layout, row["lang"]]
+        if "scan" in row:
+            names += [f"{row['scan']} scan"] + ["clear enough"] * (not row["doubt"])
+        for name in names:
             groups[name].add(s)
     return {k: v.as_dict() for k, v in groups.items() if v.records}
 

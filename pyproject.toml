@@ -24,6 +24,8 @@ dependencies = [
 embed = ["fastembed>=0.4"]
 # Extra parsers for real catalogs (PDF spec sheets, XLSX price lists).
 docs = ["pypdf>=5.0", "openpyxl>=3.1"]
+# Scanned sheets. Also needs the tesseract program (see extract/ocr.py).
+ocr = ["pillow>=11", "pypdfium2>=4.30"]
 
 [dependency-groups]
 dev = [
