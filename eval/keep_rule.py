@@ -16,7 +16,7 @@ MIN_SPEED = 2.0  # times the sheets per second
 SETS = {
     "test": ("clean sheets", "unseen layouts"),
     "test_scan": ("scans", "unseen layouts"),
-    "hard_sheets_2": ("AI-written sheets", "all"),
+    "hard_sheets_3": ("real texts and new sheets", "all"),
 }
 
 

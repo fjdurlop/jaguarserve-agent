@@ -26,8 +26,8 @@ def test_keep_rule(tmp_path, capsys, clean, scans, ai, code):
         "14b-fewshot-test_scan": (93.7, 2.9, 1.71),
         "catalog-short-test": clean,
         "catalog-short-test_scan": scans,
-        "14b-fewshot-hard_sheets_2": (91.9, 5.2, 1.78),
-        "catalog-short-hard_sheets_2": ai,
+        "14b-fewshot-hard_sheets_3": (91.9, 5.2, 1.78),
+        "catalog-short-hard_sheets_3": ai,
     }
     for name, values in files.items():
         (tmp_path / f"{name}.summary.json").write_text(json.dumps(summary(*values)))

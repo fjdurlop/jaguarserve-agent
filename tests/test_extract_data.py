@@ -72,6 +72,9 @@ def test_every_unit_spelling_is_understood():
         ("85 degrees C", "85 °C", True),
         ("0-80°", "0 to 80 degrees", True),
         ("2 yrs", "2 years", True),
+        ("60 cm x 45 cm", "60 x 45 cm", True),
+        ("60 cm x 45 mm", "60 x 45 cm", False),
+        ("300 lbs", "300 lb", True),
         ("steel", "aluminum", False),
     ],
 )

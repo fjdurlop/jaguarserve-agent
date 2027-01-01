@@ -37,6 +37,8 @@ UNITS: dict[str, tuple[str, ...]] = {
     "kv": (),
     "j": ("joule", "joules", "julios"),
     "rpm": ("r/min",),
+    "lb": ("lbs", "pound", "pounds"),
+    "ft": ("foot", "feet"),
     "um": ("µm", "μm", "micron", "microns", "micras"),
     "lux": ("lx",),
     "gb": ("gigabytes",),
@@ -52,6 +54,7 @@ _CONVERT = {"g": ("kg", 1e-3), "min": ("h", 1 / 60), "ml": ("l", 1e-3), "mm": ("
 
 
 def _plain(text: str) -> str:
+    text = re.sub("[™®©]", " ", text)
     text = unicodedata.normalize("NFKD", text.replace("º", "°").replace("µ", "u").replace("μ", "u"))
     return " ".join("".join(c for c in text if not unicodedata.combining(c)).lower().split())
 
@@ -72,6 +75,9 @@ def norm_value(text: str) -> tuple:
             out.append(float(tok))
         else:
             out.append(_UNIT.get(tok, tok))
+    units = [x for x in out if isinstance(x, str) and x != "x"]
+    if "x" in out and len(units) > 1 and len(set(units)) == 1:  # "60 cm x 45 cm" is "60 x 45 cm"
+        out = [x for x in out if x != units[0]] + units[:1]
     if len(out) == 2 and isinstance(out[0], float) and out[1] in _CONVERT:
         unit, factor = _CONVERT[out[1]]
         out = [out[0] * factor, unit]
@@ -122,7 +128,10 @@ def _overlap(a: str, b: str) -> float:
 
 
 def score_one(got: ProductSheet | None, expected: dict, accept: dict | None = None) -> Score:
-    """`accept` maps an expected spec name to other valid spellings: {"names": [...], "values": [...]}."""
+    """`accept` maps an expected spec name to other valid spellings: {"names": [...], "values": [...]}.
+
+    The key of a fixed field ("name", "category") works the same. "optional" lists spec values that are in the
+    sheet but not required: they are neither right nor invented. "any_summary": do not judge the summary."""
     accept = accept or {}
     s = Score(records=1, expected=len(SCALARS) + len(expected["specs"]))
     if expected.get("summary"):
@@ -134,10 +143,13 @@ def score_one(got: ProductSheet | None, expected: dict, accept: dict | None = No
         have, want = norm_text(getattr(got, f)), norm_text(expected[f])
         if f == "category":
             have, want = ("" if x == OTHER else x for x in (have, want))
-        s.correct += have == want
+        also = {norm_text(v) for v in accept.get(f, {}).get("values", ())}
+        if f == "category":
+            also = {"" if x == OTHER else x for x in also}
+        s.correct += have == want or have in also
         s.returned += bool(have)
-        s.invented += bool(have) and not want
-    if got.summary:
+        s.invented += bool(have) and not want and have not in also
+    if got.summary and not accept.get("any_summary"):
         s.returned += 1
         if expected.get("summary"):
             s.summary_sum = _overlap(got.summary, expected["summary"])
@@ -167,5 +179,8 @@ def score_one(got: ProductSheet | None, expected: dict, accept: dict | None = No
         if hit:
             s.correct += 1
             left.remove(hit)
-    s.invented += len(left)
+    optional = {norm_value(v) for v in accept.get("optional", ())}
+    extra = [x for x in left if norm_value(x.value) in optional]
+    s.returned -= len(extra)
+    s.invented += len(left) - len(extra)
     return s

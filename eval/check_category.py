@@ -27,6 +27,7 @@ SETS = {
     "test sheets": "data/lora/catalog/test.jsonl",
     "AI-written": "eval/hard_sheets.jsonl",
     "AI-written 2": "eval/hard_sheets_2.jsonl",
+    "real and new": "eval/hard_sheets_3.jsonl",
 }
 MAX_ROWS = 20
 

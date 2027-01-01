@@ -14,7 +14,11 @@ from extract.score import score_one
 from factory.lora.catalog_data import build
 from factory.lora.catalog_terms import OTHERS
 
-FILES = {"eval/hard_sheets.jsonl": (30, 10), "eval/hard_sheets_2.jsonl": (32, 12)}
+FILES = {
+    "eval/hard_sheets.jsonl": (30, 10),
+    "eval/hard_sheets_2.jsonl": (32, 12),
+    "eval/hard_sheets_3.jsonl": (38, 28),
+}
 
 
 def load(path):
@@ -28,7 +32,7 @@ def test_answers_are_valid_and_score_100():
     assert len({r["id"] for r in ROWS}) == len(ROWS)
     for path, (size, other) in FILES.items():
         got = [r["expected"]["category"] for r in load(path)]
-        assert (len(got), got.count("other"), set(got)) == (size, other, {*CATEGORIES, "other"})
+        assert (len(got), got.count("other"), set(got) <= {*CATEGORIES, "other"}) == (size, other, True)
     for r in ROWS:
         s = score_one(ProductSheet.model_validate(r["expected"]), r["expected"], r["accept"])
         assert (s.correct, s.invented) == (s.expected, 0), r["id"]
@@ -40,7 +44,8 @@ def test_nothing_is_shared_with_the_generated_sheets():
     made = [r["expected"] for rows in build().values() for r in rows]
     for f in ("name", "manufacturer", "summary"):
         assert not {r["expected"][f] for r in ROWS} & {e[f] for e in made} - {None}
-    text = "\n".join(r["sheet"].lower() for r in ROWS if r["expected"]["category"] == "other")
+    old = [r for r in ROWS if r["id"].startswith("ai")]  # real texts may be about the same kinds of product
+    text = "\n".join(r["sheet"].lower() for r in old if r["expected"]["category"] == "other")
     trained = [n.lower() for k in OTHERS["train"] for n in k.nouns_en + k.nouns_es]
     assert not [n for n in trained if n in text]
 
@@ -48,7 +53,7 @@ def test_nothing_is_shared_with_the_generated_sheets():
 def test_scores_have_their_own_groups():
     got = [Result(r["id"], product=ProductSheet.model_validate(r["expected"])) for r in ROWS]
     groups = summarize(ROWS, got)
-    assert groups["no category"]["records"] == 22
+    assert groups["no category"]["records"] == 50
     assert "seen layouts" not in groups and "unseen layouts" not in groups
 
 

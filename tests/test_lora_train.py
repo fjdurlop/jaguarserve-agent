@@ -95,3 +95,31 @@ def test_a_tiny_model_learns_and_the_adapter_loads_again(tmp_path):
     with torch.no_grad():
         loss = loaded(input_ids=x, labels=torch.tensor([rows[0]["labels"]])).loss.item()
     assert loss < losses[0] / 2
+
+
+def test_pieces_add_up_to_the_batch():
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+
+    from factory.lora.train import answer_tokens, collate, pieces
+
+    rows = [
+        {"input_ids": list(range(1, n + 1)), "labels": [IGNORE] * (n - k) + list(range(n - k + 1, n + 1))}
+        for n, k in ((5, 2), (30, 9), (12, 3), (7, 6), (29, 4))
+    ]
+    parts = pieces(rows, 60)
+    assert sorted(len(r["input_ids"]) for p in parts for r in p) == [5, 7, 12, 29, 30]
+    assert len(parts) > 1 and all(len(p) * len(p[0]["input_ids"]) <= 60 for p in parts)
+    torch.manual_seed(0)
+    small = {"hidden_size": 16, "intermediate_size": 16, "num_hidden_layers": 1}
+    heads = {"num_attention_heads": 2, "num_key_value_heads": 2, "head_dim": 8}
+    model = transformers.Qwen3ForCausalLM(transformers.Qwen3Config(vocab_size=64, **small, **heads)).eval()
+
+    def grads(groups):
+        model.zero_grad()
+        total = sum(answer_tokens(g) for g in groups)
+        for g in groups:
+            (model(**collate(g, 0, "cpu")).loss * answer_tokens(g) / total).backward()
+        return torch.cat([p.grad.flatten() for p in model.parameters()])
+
+    assert torch.allclose(grads([rows]), grads(parts), atol=1e-5)

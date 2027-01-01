@@ -86,7 +86,8 @@ To train a LoRA adapter for this task on Qwen3-4B and compare it with the 14B mo
 
 ```bash
 deploy/devbox.sh up && deploy/devbox.sh wait
-deploy/lora_test.sh train                                  # trains, scores, says keep or not
+deploy/lora_test.sh teach                                  # the 14B makes training sheets, also from real FDA texts
+TRAIN_DATA=data/lora/distill deploy/lora_test.sh train     # trains, scores, says keep or not
 deploy/devbox.sh down
 ```
 
