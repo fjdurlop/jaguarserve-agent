@@ -22,6 +22,7 @@ from extract.prompts import build_messages
 
 SEED = 7
 IGNORE = -100  # the loss skips these positions
+PIECE_TOKENS = 3000  # sheets times longest sheet. 8 x 434 used almost all of a 24 GB GPU
 LAYERS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
@@ -55,6 +56,21 @@ def collate(rows: list[dict], pad: int, device):
     return {k: torch.tensor(v, device=device) for k, v in data.items()}
 
 
+def pieces(rows: list[dict], budget: int = PIECE_TOKENS) -> list[list[dict]]:
+    """Cut a batch into parts that fit in the GPU. Sheets of similar length go together."""
+    out: list[list[dict]] = []
+    for row in sorted(rows, key=lambda r: -len(r["input_ids"])):
+        if out and len(out[-1][0]["input_ids"]) * (len(out[-1]) + 1) <= budget:
+            out[-1].append(row)
+        else:
+            out.append([row])
+    return out
+
+
+def answer_tokens(rows: list[dict]) -> int:
+    return sum(x != IGNORE for r in rows for x in r["labels"][1:])
+
+
 def batches(rows: list[dict], size: int, rng: random.Random, longest_first: bool = False) -> list[list[dict]]:
     """Random batches. `longest_first`: if the GPU is too small, fail on step 1 and not after an hour."""
     rows = rng.sample(rows, len(rows))
@@ -79,13 +95,14 @@ def validate(model, rows, size, pad, autocast) -> tuple[float, float]:
     model.eval()
     total = count = right = 0
     with torch.no_grad(), autocast():
-        for i in range(0, len(rows), size):
-            batch = collate(rows[i : i + size], pad, model.device)
+        parts = [p for i in range(0, len(rows), size) for p in pieces(rows[i : i + size])]
+        for part in parts:
+            batch = collate(part, pad, model.device)
             n = int((batch["labels"][:, 1:] != IGNORE).sum())
             out = model(**batch)
             total += out.loss.item() * n
             count += n
-            for k, row in enumerate(rows[i : i + size]):
+            for k, row in enumerate(part):
                 start, end = row["category"]
                 best = out.logits[k, start - 1 : end - 1].argmax(-1)
                 right += best.tolist() == row["input_ids"][start:end]
@@ -136,11 +153,14 @@ def train(model, train_rows, val_rows, pad: int, out: Path, args) -> dict:
                 break
             for group in optimizer.param_groups:
                 group["lr"] = rate(step, steps, args.lr)
-            with autocast():
-                loss = model(**collate(rows, pad, model.device)).loss
-            if not torch.isfinite(loss):
-                raise RuntimeError(f"the loss is {loss.item()} at step {step}")
-            loss.backward()
+            total, loss = answer_tokens(rows), 0.0
+            for part in pieces(rows):  # each part counts by its answer tokens, as in one big batch
+                with autocast():
+                    share = model(**collate(part, pad, model.device)).loss * answer_tokens(part) / total
+                share.backward()
+                loss += share.item()
+            if not math.isfinite(loss):
+                raise RuntimeError(f"the loss is {loss} at step {step}")
             torch.nn.utils.clip_grad_norm_(weights, 1.0)
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
@@ -148,7 +168,7 @@ def train(model, train_rows, val_rows, pad: int, out: Path, args) -> dict:
             if step % 10 == 0:
                 minutes = (time.time() - start) / 60
                 left = minutes / step * (steps - step)
-                print(f"step {step}/{steps} loss {loss.item():.4f}, about {left:.0f} min left", flush=True)
+                print(f"step {step}/{steps} loss {loss:.4f}, about {left:.0f} min left", flush=True)
         val = check()
         if val < best:
             best = val

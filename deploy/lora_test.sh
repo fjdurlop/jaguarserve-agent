@@ -5,6 +5,8 @@
 #   deploy/lora_test.sh train   about 50 min: trains the adapter on the 4B model, then compares.
 #   deploy/lora_test.sh compare about 35 min: only compares. ADAPTER_DIR=data/lora/results/<run>/adapter
 #                               14B, 4B and 4B + adapter on the four test sets, then keep or not.
+#   deploy/lora_test.sh teach   about 1 h: the 14B writes and answers training sheets, in data/lora/distill.
+#                               Look at them, then: TRAIN_DATA=data/lora/distill deploy/lora_test.sh train
 #
 # Results go to data/lora/results/ (gitignored).
 #
@@ -13,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 WHAT="${1:-lora}"
-[[ "$WHAT" =~ ^(lora|train|compare)$ ]] || { echo "usage: deploy/lora_test.sh [lora|train|compare]" >&2; exit 2; }
+[[ "$WHAT" =~ ^(lora|teach|train|compare)$ ]] || { echo "usage: deploy/lora_test.sh [lora|teach|train|compare]" >&2; exit 2; }
 BOX="${DEVBOX:-deploy/devbox.sh}"
 IMAGE=vllm/vllm-openai:v0.33.0
 MODEL=Qwen/Qwen3-14B-AWQ
@@ -25,6 +27,7 @@ SMALL_REV=74d4bd2bd4bff9cafc9345221320bffb08b406a3
 TRAIN=Qwen/Qwen3-4B
 TRAIN_REV=1cfa9a7208912126459214e8b04321603b3df60c
 TRAIN_RANK=16
+TRAIN_DATA="${TRAIN_DATA:-data/lora/catalog}"
 PEFT=peft==0.22.0  # the vLLM image has the rest
 # A public adapter for the same base model (Apache-2.0), only for this test.
 ADAPTER=ianlee1996/pokerbench-qwen3-14b-lora-mixed
@@ -33,6 +36,10 @@ ADAPTER_RANK=32
 URL=http://127.0.0.1:8002
 if [[ "$WHAT" == compare && ! -f "${ADAPTER_DIR:-}/adapter_model.safetensors" ]]; then
   echo "set ADAPTER_DIR to a folder with adapter_model.safetensors" >&2
+  exit 2
+fi
+if [[ "$WHAT" == train && "$TRAIN_DATA" != data/lora/catalog && ! -s "$TRAIN_DATA/train_mixed.jsonl" ]]; then
+  echo "no training sheets in $TRAIN_DATA: run deploy/lora_test.sh teach first" >&2
   exit 2
 fi
 OUT="data/lora/results/$(date -u +%Y%m%d-%H%M)"
@@ -75,6 +82,7 @@ if curl -s -m 2 -o /dev/null "$URL"; then
 fi
 mkdir -p "$OUT"
 uv run python -m factory.lora.catalog_data >/dev/null
+if [[ "$WHAT" == teach ]]; then uv run python -m factory.lora.real_data; fi
 if [[ "$WHAT" != lora ]]; then # on the laptop, while the server downloads
   uv run python -m factory.lora.scans >"$OUT/scans.txt" &
   SCANS=$!
@@ -86,7 +94,7 @@ mkdir -p ~/hf
 sudo docker pull -q $IMAGE
 hf() { sudo docker run --rm -v ~/hf:/root/.cache/huggingface --entrypoint hf $IMAGE download "\$@" >/dev/null; }
 hf $MODEL --revision $MODEL_REV
-if [[ "$WHAT" != lora ]]; then hf $SMALL --revision $SMALL_REV; fi
+if [[ "$WHAT" == train || "$WHAT" == compare ]]; then hf $SMALL --revision $SMALL_REV; fi
 if [[ "$WHAT" == train ]]; then hf $TRAIN --revision $TRAIN_REV; fi
 if [[ "$WHAT" != lora ]]; then exit; fi
 hf $ADAPTER adapter_config.json adapter_model.safetensors --revision $ADAPTER_REV --local-dir /root/.cache/huggingface/test-adapter
@@ -109,7 +117,7 @@ score() { # name, prompt, test file
 
 train() { # leaves the adapter on the server and a copy in $OUT/adapter
   log "train on $TRAIN"
-  tar -cz extract/*.py factory data/lora/catalog/{train,val}_mixed.jsonl |
+  tar -cz extract/*.py factory "$TRAIN_DATA"/{train,val}_mixed.jsonl |
     "$BOX" ssh "rm -rf ~/work && mkdir ~/work && tar -xz -C ~/work"
   # Detached: the training goes on if the connection drops.
   "$BOX" ssh bash -s <<EOF
@@ -118,7 +126,7 @@ sudo docker rm -f vllm train >/dev/null 2>&1 || true
 sudo rm -rf ~/hf/catalog
 sudo docker run -d --name train --gpus all --ipc=host -v ~/hf:/root/.cache/huggingface -v ~/work:/work -w /work \
   --entrypoint bash $IMAGE -c "uv pip install --system -q $PEFT && python3 -m factory.lora.train --model $TRAIN \
-  --revision $TRAIN_REV --rank $TRAIN_RANK --out /root/.cache/huggingface/catalog ${TRAIN_ARGS:-}" >/dev/null
+  --revision $TRAIN_REV --data $TRAIN_DATA --rank $TRAIN_RANK --out /root/.cache/huggingface/catalog ${TRAIN_ARGS:-}" >/dev/null
 EOF
   "$BOX" ssh "sudo docker logs -f train 2>&1" | tee "$OUT/train.log"
   if [[ "$("$BOX" ssh "sudo docker wait train")" != 0 ]]; then
@@ -132,8 +140,13 @@ EOF
 if [[ "$WHAT" == train ]]; then train; fi
 
 serve base
+if [[ "$WHAT" == teach ]]; then
+  uv run python -m factory.lora.teacher --model "$MODEL" --base-url "$URL/v1" | tee "$OUT/teacher.txt"
+  log "training sheets in data/lora/distill. The server is still running and costs money: deploy/devbox.sh down"
+  exit 0
+fi
 if [[ "$WHAT" != lora ]]; then
-  sets=(test test_scan hard_sheets hard_sheets_2)
+  sets=(test test_scan hard_sheets hard_sheets_2 hard_sheets_3)
   for data in "${sets[@]}"; do score 14b fewshot "$data"; done
   if [[ "$WHAT" == compare ]]; then
     tar -cz -C "$ADAPTER_DIR" . | "$BOX" ssh "sudo rm -rf ~/hf/catalog && sudo mkdir -p ~/hf/catalog && sudo tar -xz -C ~/hf/catalog"
@@ -145,7 +158,7 @@ if [[ "$WHAT" != lora ]]; then
   for data in "${sets[@]}"; do score 4b fewshot "$data"; done
   LLM_MODEL=catalog
   for data in "${sets[@]}"; do score catalog short "$data"; done
-  score catalog fewshot hard_sheets_2
+  score catalog fewshot hard_sheets_3
   uv run python -m eval.check_category --model catalog | tee "$OUT/category.txt"
   uv run python -m eval.keep_rule "$OUT" | tee "$OUT/verdict.txt" || true
   log "results in $OUT. The server is still running and costs money: deploy/devbox.sh down"
